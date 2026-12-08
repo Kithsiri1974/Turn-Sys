@@ -423,10 +423,6 @@
     </section>
   </div>
 
-  <!-- Firebase Realtime Database Compat SDKs -->
-  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
-
   <script>
     /**
      * Katunayake Airport (Bandaranaike International Airport - CMB) Geofence Config
@@ -446,20 +442,6 @@
 
     const STORAGE_KEY = 'katunayake_turn_queue_v1';
     const REP_MODE_KEY = 'katunayake_rep_mode_v1';
-
-    const firebaseConfig = {
-      apiKey: "AIzaSyCWiz9QgkKMzvoxUuOHGE6xOzRh4rs8ffU",
-      authDomain: "turn-sys-queue.firebaseapp.com",
-      databaseURL: "https://turn-sys-queue-default-rtdb.firebaseio.com",
-      projectId: "turn-sys-queue",
-      storageBucket: "turn-sys-queue.firebasestorage.app",
-      messagingSenderId: "1037857550950",
-      appId: "1:1037857550950:web:721819351ec049a572f3a7",
-      measurementId: "G-8BWLY2JGZ8"
-    };
-
-    firebase.initializeApp(firebaseConfig);
-    const queueRef = firebase.database().ref("turnSystem/queue");
 
     /**
      * Application State
@@ -518,6 +500,11 @@
 
     /**
      * Calculate great-circle distance between two coordinates using the Haversine formula.
+     * @param {number} lat1
+     * @param {number} lon1
+     * @param {number} lat2
+     * @param {number} lon2
+     * @returns {number} Distance in kilometers
      */
     function calculateHaversineKm(lat1, lon1, lat2, lon2) {
       const toRad = (deg) => (deg * Math.PI) / 180;
@@ -535,50 +522,39 @@
       return earthRadiusKm * c;
     }
 
-    function normalizeQueueArray(rawQueue) {
-      if (!Array.isArray(rawQueue)) return [];
-      return rawQueue.filter((item) => item && typeof item === 'object');
-    }
-
-    function computeNextCounter(queueItems, explicitCounter) {
-      const maxTurn = queueItems.reduce((max, item) => Math.max(max, Number(item.turnNumber) || 0), 0);
-      if (typeof explicitCounter === 'number' && explicitCounter >= 1) {
-        return Math.max(explicitCounter, maxTurn + 1);
-      }
-      return maxTurn + 1;
-    }
-
     /**
-     * Persist turn queue and counter to localStorage and Firebase Realtime Database.
+     * Persist turn queue and counter to localStorage safely.
      */
     function saveQueueToStorage() {
-      const payload = {
-        queue: state.queue,
-        nextTurnCounter: state.nextTurnCounter,
-        updatedAt: Date.now()
-      };
-
       try {
+        const payload = {
+          queue: state.queue,
+          nextTurnCounter: state.nextTurnCounter
+        };
         localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
       } catch (err) {
         console.error('Failed to save queue to localStorage:', err);
       }
-
-      queueRef.set(payload).catch((err) => {
-        console.error('Failed to sync queue to Firebase:', err);
-      });
     }
 
     /**
-     * Load initial queue and Rep mode from localStorage before live Firebase snapshot arrives.
+     * Load turn queue and counter from localStorage safely.
      */
     function loadQueueFromStorage() {
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw);
-          state.queue = normalizeQueueArray(parsed.queue);
-          state.nextTurnCounter = computeNextCounter(state.queue, parsed.nextTurnCounter);
+          if (Array.isArray(parsed.queue)) {
+            state.queue = parsed.queue;
+          }
+          if (typeof parsed.nextTurnCounter === 'number' && parsed.nextTurnCounter >= 1) {
+            state.nextTurnCounter = parsed.nextTurnCounter;
+          } else {
+            // Derive safe next turn number if needed
+            const maxTurn = state.queue.reduce((max, item) => Math.max(max, item.turnNumber || 0), 0);
+            state.nextTurnCounter = maxTurn + 1;
+          }
         }
 
         const repSaved = localStorage.getItem(REP_MODE_KEY);
@@ -593,42 +569,10 @@
     }
 
     /**
-     * Apply remote Firebase updates to local state and re-render.
-     */
-    function applyRemoteQueue(val) {
-      if (!val || typeof val !== 'object') {
-        state.queue = [];
-        state.nextTurnCounter = 1;
-      } else {
-        state.queue = normalizeQueueArray(val.queue);
-        state.nextTurnCounter = computeNextCounter(state.queue, val.nextTurnCounter);
-      }
-
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify({
-          queue: state.queue,
-          nextTurnCounter: state.nextTurnCounter
-        }));
-      } catch (err) {
-        console.error('Failed to cache remote queue:', err);
-      }
-
-      renderTurnStack();
-    }
-
-    /**
-     * Subscribe to real-time updates from Firebase Realtime Database.
-     */
-    function subscribeToFirebaseQueue() {
-      queueRef.on("value", (snapshot) => {
-        applyRemoteQueue(snapshot.val());
-      }, (err) => {
-        console.error('Firebase listener error:', err);
-      });
-    }
-
-    /**
      * Display a clear status or geofence feedback banner.
+     * @param {'error'|'success'|'info'} type
+     * @param {string} title
+     * @param {string} message
      */
     function showFeedback(type, title, message) {
       elements.feedbackBanner.classList.remove(
@@ -639,4 +583,570 @@
       );
 
       if (type === 'error') {
-        elements.feedbackBanner.classList.add('bg-rose-950/85', 'border-rose
+        elements.feedbackBanner.classList.add('bg-rose-950/85', 'border-rose-500/50', 'text-rose-100');
+        elements.feedbackIcon.innerHTML = `
+          <svg class="w-5 h-5 text-rose-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="15" y1="9" x2="9" y2="15"></line>
+            <line x1="9" y1="9" x2="15" y2="15"></line>
+          </svg>
+        `;
+      } else if (type === 'success') {
+        elements.feedbackBanner.classList.add('bg-emerald-950/85', 'border-emerald-500/50', 'text-emerald-100');
+        elements.feedbackIcon.innerHTML = `
+          <svg class="w-5 h-5 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+            <polyline points="22 4 12 14.01 9 11.01"></polyline>
+          </svg>
+        `;
+      } else {
+        elements.feedbackBanner.classList.add('bg-sky-950/85', 'border-sky-500/50', 'text-sky-100');
+        elements.feedbackIcon.innerHTML = `
+          <svg class="w-5 h-5 text-sky-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="12" y1="16" x2="12" y2="12"></line>
+            <line x1="12" y1="8" x2="12.01" y2="8"></line>
+          </svg>
+        `;
+      }
+
+      elements.feedbackTitle.textContent = title;
+      elements.feedbackMessage.textContent = message;
+    }
+
+    function hideFeedback() {
+      elements.feedbackBanner.classList.add('hidden');
+    }
+
+    /**
+     * Update GPS telemetry bar in the header.
+     */
+    function updateTelemetry(statusText, distanceKm, withinRange) {
+      elements.gpsStatusText.textContent = statusText;
+      elements.gpsStatusDot.className = 'inline-block w-2.5 h-2.5 rounded-full ';
+
+      if (typeof distanceKm === 'number' && !Number.isNaN(distanceKm)) {
+        const formatted = distanceKm.toFixed(2);
+        elements.distanceReadout.textContent = `Dist: ${formatted} km`;
+        if (withinRange) {
+          elements.gpsStatusDot.classList.add('bg-emerald-400', 'shadow-sm', 'shadow-emerald-400');
+          elements.distanceReadout.className =
+            'font-mono font-bold text-emerald-300 bg-emerald-500/15 px-2.5 py-1 rounded-xl border border-emerald-500/35';
+        } else {
+          elements.gpsStatusDot.classList.add('bg-rose-400', 'shadow-sm', 'shadow-rose-400');
+          elements.distanceReadout.className =
+            'font-mono font-bold text-rose-300 bg-rose-500/15 px-2.5 py-1 rounded-xl border border-rose-500/35';
+        }
+      } else {
+        elements.distanceReadout.textContent = 'Dist: -- km';
+        elements.gpsStatusDot.classList.add('bg-slate-500');
+        elements.distanceReadout.className =
+          'font-mono text-slate-300 bg-slate-800/80 px-2.5 py-1 rounded-xl border border-slate-700/70';
+      }
+    }
+
+    /**
+     * Escape HTML special characters for safe rendering.
+     */
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    /**
+     * Render the 3D Turn Stack and update Rep control button states.
+     */
+    function renderTurnStack() {
+      const count = state.queue.length;
+      elements.queueCountBadge.textContent = `${count} ${count === 1 ? 'Active' : 'Active'}`;
+
+      // Ensure selectedId still exists in queue
+      if (state.selectedId && !state.queue.some((item) => item.id === state.selectedId)) {
+        state.selectedId = null;
+      }
+
+      const selectedItem = state.queue.find((item) => item.id === state.selectedId);
+      elements.selectedIndicator.textContent = selectedItem
+        ? `Selected: #${selectedItem.turnNumber} (${selectedItem.driverName})`
+        : 'Selected: None';
+
+      // Update Rep buttons availability
+      elements.completeNextTurnBtn.disabled = count === 0;
+      elements.removeSelectedBtn.disabled = !selectedItem;
+      elements.resetStackBtn.disabled = count === 0;
+
+      if (count === 0) {
+        elements.confirmResetBar.classList.add('hidden');
+      }
+
+      // Update Rep Mode pill UI
+      if (state.repModeActive) {
+        elements.repModeToggle.setAttribute('aria-pressed', 'true');
+        elements.repModeToggle.className =
+          'shrink-0 rounded-2xl px-3.5 py-2 text-xs font-bold border transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer bg-amber-400 text-slate-950 border-amber-300 shadow-lg shadow-amber-500/20';
+        elements.repModeLabel.textContent = 'Rep: ON';
+        elements.repStatusHint.textContent =
+          'Rep mode active: Tap any turn card to select it, or dispatch the Next Turn at index 0.';
+      } else {
+        elements.repModeToggle.setAttribute('aria-pressed', 'false');
+        elements.repModeToggle.className =
+          'shrink-0 rounded-2xl px-3.5 py-2 text-xs font-bold border transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer bg-slate-800/90 text-slate-200 border-slate-700 hover:border-amber-400/50 hover:text-amber-300';
+        elements.repModeLabel.textContent = 'Rep: OFF';
+        elements.repStatusHint.textContent =
+          'Rep controls are available below; toggle Rep: ON for quick management highlight.';
+      }
+
+      // Toggle empty state vs list
+      if (count === 0) {
+        elements.turnStackList.classList.add('hidden');
+        elements.emptyStackState.classList.remove('hidden');
+        elements.turnStackList.innerHTML = '';
+        return;
+      }
+
+      elements.emptyStackState.classList.add('hidden');
+      elements.turnStackList.classList.remove('hidden');
+
+      // Build cards: Index 0 is larger, highlighted, and labeled "Next Turn"
+      elements.turnStackList.innerHTML = state.queue
+        .map((entry, index) => {
+          const isFirst = index === 0;
+          const isSelected = entry.id === state.selectedId;
+          const timeLabel = new Date(entry.joinedAt).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit'
+          });
+
+          if (isFirst) {
+            return `
+              <div
+                data-turn-id="${escapeHtml(entry.id)}"
+                role="button"
+                tabindex="0"
+                class="turn-card next-turn-3d relative rounded-2xl bg-gradient-to-br from-emerald-500/25 via-emerald-900/45 to-slate-900 border-2 ${
+                  isSelected ? 'border-amber-300 ring-2 ring-amber-400/50' : 'border-emerald-400/80'
+                } p-4 sm:p-5 cursor-pointer select-none"
+              >
+                <div class="flex items-center justify-between gap-2 mb-2">
+                  <span class="next-turn-pulse inline-flex items-center gap-1.5 rounded-full bg-emerald-400 text-slate-950 font-black text-xs uppercase tracking-wider px-3 py-1">
+                    <span>★ Next Turn</span>
+                  </span>
+                  <span class="text-xs font-mono text-emerald-200/90 bg-emerald-950/70 px-2.5 py-1 rounded-xl border border-emerald-400/30">
+                    ${escapeHtml(entry.distanceKm.toFixed(2))} km away
+                  </span>
+                </div>
+
+                <div class="flex items-center justify-between gap-3">
+                  <div class="flex items-center gap-3.5 min-w-0">
+                    <!-- Prominently large first turn number -->
+                    <div class="w-16 h-16 sm:w-18 sm:h-18 rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-500 text-slate-950 flex items-center justify-center font-black text-3xl sm:text-4xl shrink-0 shadow-lg">
+                      ${escapeHtml(String(entry.turnNumber))}
+                    </div>
+                    <div class="min-w-0">
+                      <div class="text-lg sm:text-xl font-black text-white truncate">
+                        ${escapeHtml(entry.driverName)}
+                      </div>
+                      <div class="text-xs text-emerald-200/80 mt-0.5 flex flex-wrap items-center gap-2">
+                        <span>Queue #1 (Front)</span>
+                        <span>•</span>
+                        <span>Joined ${escapeHtml(timeLabel)}</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            `;
+          }
+
+          // Subsequent items in the stack (Bottom / FIFO order)
+          return `
+            <div
+              data-turn-id="${escapeHtml(entry.id)}"
+              role="button"
+              tabindex="0"
+              class="turn-card stack-item-3d rounded-2xl bg-slate-800/75 border ${
+                isSelected ? 'border-amber-400 ring-2 ring-amber-400/35 bg-slate-800' : 'border-slate-700/80 hover:border-slate-500'
+              } p-3.5 flex items-center justify-between gap-3 cursor-pointer select-none"
+            >
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="w-11 h-11 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 font-extrabold text-lg flex items-center justify-center shrink-0">
+                  ${escapeHtml(String(entry.turnNumber))}
+                </div>
+                <div class="min-w-0">
+                  <div class="text-sm sm:text-base font-bold text-slate-100 truncate flex items-center gap-2">
+                    <span>${escapeHtml(entry.driverName)}</span>
+                    ${
+                      index === count - 1 && count > 1
+                        ? '<span class="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">Bottom</span>'
+                        : ''
+                    }
+                  </div>
+                  <div class="text-xs text-slate-400">
+                    Position ${index + 1} • ${escapeHtml(entry.distanceKm.toFixed(2))} km • ${escapeHtml(timeLabel)}
+                  </div>
+                </div>
+              </div>
+
+              <span class="text-xs font-mono text-slate-400 shrink-0">
+                #${index + 1}
+              </span>
+            </div>
+          `;
+        })
+        .join('');
+
+      // Attach click & keyboard selection listeners to turn cards
+      elements.turnStackList.querySelectorAll('.turn-card').forEach((card) => {
+        const turnId = card.getAttribute('data-turn-id');
+        const handleSelect = () => {
+          state.selectedId = state.selectedId === turnId ? null : turnId;
+          renderTurnStack();
+        };
+        card.addEventListener('click', handleSelect);
+        card.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            handleSelect();
+          }
+        });
+      });
+    }
+
+    /**
+     * Evaluate captured coordinates against Katunayake Airport 20 km radius geofence.
+     * Adds driver to the BOTTOM of the turn stack if within range, or shows
+     * "You are not in the park" if outside 20 km.
+     */
+    function processLocationForLogin(driverName, lat, lng, sourceLabel) {
+      const distanceKm = calculateHaversineKm(
+        lat,
+        lng,
+        KATUNAYAKE_AIRPORT.lat,
+        KATUNAYAKE_AIRPORT.lng
+      );
+
+      const withinRange = distanceKm <= KATUNAYAKE_AIRPORT.radiusKm;
+      updateTelemetry(
+        `${sourceLabel} (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
+        distanceKm,
+        withinRange
+      );
+
+      if (!withinRange) {
+        showFeedback(
+          'error',
+          'You are not in the park',
+          `Your distance from Katunayake Airport is ${distanceKm.toFixed(2)} km, which is outside the 20.00 km radius geofence. You were not added to the turn stack.`
+        );
+        return;
+      }
+
+      // Check if this driver/ID already has an active turn in the stack
+      const normalizedName = driverName.trim().toLowerCase();
+      const existingIndex = state.queue.findIndex(
+        (item) => item.driverName.trim().toLowerCase() === normalizedName
+      );
+
+      if (existingIndex !== -1) {
+        const existingEntry = state.queue[existingIndex];
+        showFeedback(
+          'info',
+          'Already in Active Turn Stack',
+          `${existingEntry.driverName} is already in the queue at Turn #${existingEntry.turnNumber} (Position ${existingIndex + 1} of ${state.queue.length}, ${distanceKm.toFixed(2)} km away).`
+        );
+        return;
+      }
+
+      // Assign sequential turn number and append to BOTTOM of stack (FIFO: push to end)
+      const assignedTurnNumber = state.nextTurnCounter;
+      state.nextTurnCounter += 1;
+
+      const newEntry = {
+        id: `turn_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        turnNumber: assignedTurnNumber,
+        driverName: driverName.trim(),
+        lat,
+        lng,
+        distanceKm,
+        joinedAt: new Date().toISOString()
+      };
+
+      state.queue.push(newEntry);
+      saveQueueToStorage();
+      renderTurnStack();
+
+      showFeedback(
+        'success',
+        `Added to Bottom of Stack — Turn #${assignedTurnNumber}`,
+        `${newEntry.driverName} is ${distanceKm.toFixed(2)} km from Katunayake Airport (within 20 km) and placed at position ${state.queue.length} at the bottom of the turn stack.`
+      );
+    }
+
+    /**
+     * Set loading state on the GPS login button.
+     */
+    function setLoginLoading(isLoading) {
+      elements.gpsLoginBtn.disabled = isLoading;
+      elements.gpsBtnText.textContent = isLoading
+        ? 'Getting GPS Location...'
+        : 'Login & Check 20 km GPS';
+    }
+
+    /**
+     * Handle Login Form submission using high-accuracy browser Geolocation API
+     * (or simulated coordinates if forced via simulator).
+     */
+    function handleLoginSubmit(event) {
+      event.preventDefault();
+      const driverName = elements.driverInput.value.trim();
+
+      if (!driverName) {
+        showFeedback(
+          'error',
+          'Driver / User Name Required',
+          'Please enter a Driver or User Name/ID before checking your GPS location.'
+        );
+        elements.driverInput.focus();
+        return;
+      }
+
+      // Allow testing with forced simulator coordinates if checked
+      if (elements.forceSimCheckbox.checked && state.lastSimulatedCoords) {
+        const { lat, lng, label } = state.lastSimulatedCoords;
+        processLocationForLogin(driverName, lat, lng, `Simulated: ${label}`);
+        return;
+      }
+
+      if (!navigator.geolocation) {
+        showFeedback(
+          'error',
+          'Geolocation Not Supported',
+          'Your browser does not support GPS geolocation. Use the Test Location Simulator below to test inside or outside 20 km.'
+        );
+        return;
+      }
+
+      setLoginLoading(true);
+      updateTelemetry('Requesting high-accuracy GPS fix...', null, false);
+
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          setLoginLoading(false);
+          const { latitude, longitude } = position.coords;
+          processLocationForLogin(driverName, latitude, longitude, 'Live GPS');
+        },
+        (error) => {
+          setLoginLoading(false);
+          let reason = 'Unable to retrieve your current GPS position.';
+          if (error.code === error.PERMISSION_DENIED) {
+            reason = 'Location permission was denied. Enable GPS access or use the Test Location Simulator below.';
+          } else if (error.code === error.POSITION_UNAVAILABLE) {
+            reason = 'GPS position is currently unavailable. Try moving to an open area or use the Test Location Simulator.';
+          } else if (error.code === error.TIMEOUT) {
+            reason = 'GPS request timed out. Please try again or use the Test Location Simulator.';
+          }
+          updateTelemetry(`GPS Error: ${reason}`, null, false);
+          showFeedback('error', 'GPS Location Unavailable', reason);
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 12000,
+          maximumAge: 0
+        }
+      );
+    }
+
+    /**
+     * Run a simulated location check (inside 20 km, outside 20 km, or custom lat/lng).
+     */
+    function runSimulatedCheck(lat, lng, label) {
+      const driverName = elements.driverInput.value.trim() || 'Test Driver';
+      if (!elements.driverInput.value.trim()) {
+        elements.driverInput.value = driverName;
+      }
+
+      state.lastSimulatedCoords = { lat, lng, label };
+      processLocationForLogin(driverName, lat, lng, `Sim (${label})`);
+    }
+
+    /**
+     * Rep Action: Complete / Dispatch the first turn (index 0) and advance stack.
+     */
+    function handleCompleteNextTurn() {
+      if (state.queue.length === 0) return;
+      const completed = state.queue.shift();
+      if (state.selectedId === completed.id) {
+        state.selectedId = null;
+      }
+      saveQueueToStorage();
+      renderTurnStack();
+
+      const nextUp = state.queue[0];
+      showFeedback(
+        'success',
+        `Completed Turn #${completed.turnNumber} (${completed.driverName})`,
+        nextUp
+          ? `Turn #${nextUp.turnNumber} (${nextUp.driverName}) is now highlighted as Next Turn.`
+          : 'All turns in the stack have been completed.'
+      );
+    }
+
+    /**
+     * Rep Action: Remove currently selected turn from the stack.
+     */
+    function handleRemoveSelected() {
+      if (!state.selectedId) return;
+      const idx = state.queue.findIndex((item) => item.id === state.selectedId);
+      if (idx === -1) return;
+
+      const [removed] = state.queue.splice(idx, 1);
+      state.selectedId = null;
+      saveQueueToStorage();
+      renderTurnStack();
+
+      showFeedback(
+        'info',
+        `Removed Turn #${removed.turnNumber}`,
+        `${removed.driverName} was removed from the turn stack by the Rep.`
+      );
+    }
+
+    /**
+     * Rep Action: Clear the entire stack after inline confirmation.
+     */
+    function handleConfirmResetStack() {
+      state.queue = [];
+      state.selectedId = null;
+      state.nextTurnCounter = 1;
+      elements.confirmResetBar.classList.add('hidden');
+      saveQueueToStorage();
+      renderTurnStack();
+
+      showFeedback(
+        'info',
+        'Turn Stack Cleared',
+        'All turns have been cleared and turn numbering reset to #1.'
+      );
+    }
+
+    /**
+     * Interactive 3D tilt effect on the 3D Turn Box for mouse & touch.
+     */
+    function init3DTiltEffect() {
+      const box = elements.turnBox3D;
+
+      const applyTilt = (clientX, clientY) => {
+        const rect = box.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const normX = (clientX - rect.left) / rect.width - 0.5; // -0.5 to 0.5
+        const normY = (clientY - rect.top) / rect.height - 0.5; // -0.5 to 0.5
+        const rotateY = normX * 9; // max +/- 4.5 deg
+        const rotateX = -normY * 8; // max +/- 4 deg
+        box.style.transform = `rotateX(${rotateX.toFixed(2)}deg) rotateY(${rotateY.toFixed(2)}deg)`;
+      };
+
+      const resetTilt = () => {
+        box.style.transform = 'rotateX(0deg) rotateY(0deg)';
+      };
+
+      box.addEventListener('mousemove', (e) => applyTilt(e.clientX, e.clientY));
+      box.addEventListener('mouseleave', resetTilt);
+
+      box.addEventListener(
+        'touchmove',
+        (e) => {
+          if (e.touches.length > 0) {
+            applyTilt(e.touches[0].clientX, e.touches[0].clientY);
+          }
+        },
+        { passive: true }
+      );
+      box.addEventListener('touchend', resetTilt);
+    }
+
+    /**
+     * Bind all UI event listeners.
+     */
+    function bindEvents() {
+      elements.loginForm.addEventListener('submit', handleLoginSubmit);
+
+      elements.dismissFeedbackBtn.addEventListener('click', hideFeedback);
+
+      elements.repModeToggle.addEventListener('click', () => {
+        state.repModeActive = !state.repModeActive;
+        try {
+          localStorage.setItem(REP_MODE_KEY, String(state.repModeActive));
+        } catch (err) {
+          console.error('Failed to save Rep mode:', err);
+        }
+        renderTurnStack();
+      });
+
+      // Simulator toggle & presets
+      elements.toggleSimBtn.addEventListener('click', () => {
+        const isOpen = !elements.simPanel.classList.contains('hidden');
+        elements.simPanel.classList.toggle('hidden', isOpen);
+        elements.toggleSimBtn.setAttribute('aria-expanded', String(!isOpen));
+        elements.simChevron.textContent = isOpen ? '▼' : '▲';
+      });
+
+      elements.simInsideBtn.addEventListener('click', () => {
+        elements.customLatInput.value = String(TEST_PRESETS.inside.lat);
+        elements.customLngInput.value = String(TEST_PRESETS.inside.lng);
+        runSimulatedCheck(TEST_PRESETS.inside.lat, TEST_PRESETS.inside.lng, TEST_PRESETS.inside.label);
+      });
+
+      elements.simOutsideBtn.addEventListener('click', () => {
+        elements.customLatInput.value = String(TEST_PRESETS.outside.lat);
+        elements.customLngInput.value = String(TEST_PRESETS.outside.lng);
+        runSimulatedCheck(TEST_PRESETS.outside.lat, TEST_PRESETS.outside.lng, TEST_PRESETS.outside.label);
+      });
+
+      elements.simCustomBtn.addEventListener('click', () => {
+        const lat = parseFloat(elements.customLatInput.value);
+        const lng = parseFloat(elements.customLngInput.value);
+        if (Number.isNaN(lat) || Number.isNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+          showFeedback(
+            'error',
+            'Invalid Coordinates',
+            'Please enter valid numeric Latitude (-90 to 90) and Longitude (-180 to 180) values.'
+          );
+          return;
+        }
+        runSimulatedCheck(lat, lng, 'Custom');
+      });
+
+      // Rep actions
+      elements.completeNextTurnBtn.addEventListener('click', handleCompleteNextTurn);
+      elements.removeSelectedBtn.addEventListener('click', handleRemoveSelected);
+
+      elements.resetStackBtn.addEventListener('click', () => {
+        if (state.queue.length === 0) return;
+        elements.confirmResetBar.classList.toggle('hidden');
+      });
+
+      elements.confirmResetNoBtn.addEventListener('click', () => {
+        elements.confirmResetBar.classList.add('hidden');
+      });
+
+      elements.confirmResetYesBtn.addEventListener('click', handleConfirmResetStack);
+    }
+
+    /**
+     * Initialize application on page load.
+     */
+    function initApp() {
+      loadQueueFromStorage();
+      bindEvents();
+      init3DTiltEffect();
+      renderTurnStack();
+    }
+
+    window.addEventListener('DOMContentLoaded', initApp);
+  </script>
+</body>
+</html>
