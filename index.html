@@ -86,6 +86,39 @@
     }
   </style>
 </head>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+<script>
+  const firebaseConfig = {
+    apiKey: "AIzaSyCWiz9QgkKMzvoxUuOHGE6xOzRh4rs8ffU",
+    authDomain: "turn-sys-queue.firebaseapp.com",
+    databaseURL: "https://turn-sys-queue-default-rtdb.firebaseio.com",
+    projectId: "turn-sys-queue",
+    storageBucket: "turn-sys-queue.firebasestorage.app",
+    messagingSenderId: "1037857550950",
+    appId: "1:1037857550950:web:721819351ec049a572f3a7",
+    measurementId: "G-8BWLY2JGZ8"
+  };
+
+  firebase.initializeApp(firebaseConfig);
+  const queueRef = firebase.database().ref("turnSystem/queue");
+
+  // Call this whenever a turn is added, called, or updated
+  function syncQueueToCloud(queueData) {
+    return queueRef.set({
+      updatedAt: Date.now(),
+      items: queueData
+    });
+  }
+
+  // Runs automatically on every open device whenever data changes in Firebase
+  queueRef.on("value", (snapshot) => {
+    const val = snapshot.val();
+    if (val && Array.isArray(val.items)) {
+      applyRemoteQueue(val.items); // wire this to update your turn stack UI
+    }
+  });
+</script>[cite: 10]
 <body class="min-h-screen bg-slate-950 text-slate-100 antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
   <!-- Main Mobile-First Container -->
   <div class="mx-auto max-w-xl min-h-screen px-4 py-5 sm:px-6 sm:py-8 flex flex-col gap-5">
