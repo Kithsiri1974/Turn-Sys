@@ -140,6 +140,21 @@
           </div>
         </div>
       </div>
+
+      <!-- Locked Turn Number Display Strip -->
+      <div class="mt-3 pt-3 border-t border-slate-800/70 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+            Locked Turn No:
+          </span>
+          <div id="lockedTurnDisplay" class="flex flex-wrap items-center gap-1.5">
+            <span class="text-xs font-mono text-slate-400">None locked to this device</span>
+          </div>
+        </div>
+        <span id="allLocksCount" class="text-[11px] font-mono text-slate-400">
+          0 Total Locks
+        </span>
+      </div>
     </header>
 
     <!-- Feedback Alert Banner -->
@@ -171,8 +186,8 @@
             Blocks duplicate Turn/Driver IDs &amp; locks ID to this phone's UUID inside 20 km.
           </p>
         </div>
-        <span class="text-[11px] font-semibold uppercase tracking-wide px-2.5 py-1 rounded-xl bg-slate-800 text-slate-300 border border-slate-700">
-          No Duplicates
+        <span id="deviceLockStatusBadge" class="text-[11px] font-semibold uppercase tracking-wide px-2.5 py-1 rounded-xl bg-slate-800 text-slate-300 border border-slate-700">
+          Unlocked
         </span>
       </div>
 
@@ -472,7 +487,6 @@
 
     const DEVICE_UUID = getOrCreateDeviceUuid();
 
-    // Normalizes "TURN-12", "turn_12", "#12", or "CAB-104" to a canonical key
     function normalizeTurnKey(rawId) {
       return String(rawId || '')
         .trim()
@@ -495,6 +509,7 @@
 
     let state = {
       queue: [],
+      devicesMap: {},
       nextTurnCounter: 1,
       selectedId: null,
       repModeActive: false,
@@ -511,6 +526,9 @@
       gpsStatusText: document.getElementById('gpsStatusText'),
       deviceIdBadge: document.getElementById('deviceIdBadge'),
       distanceReadout: document.getElementById('distanceReadout'),
+      lockedTurnDisplay: document.getElementById('lockedTurnDisplay'),
+      allLocksCount: document.getElementById('allLocksCount'),
+      deviceLockStatusBadge: document.getElementById('deviceLockStatusBadge'),
       feedbackBanner: document.getElementById('feedbackBanner'),
       feedbackIcon: document.getElementById('feedbackIcon'),
       feedbackTitle: document.getElementById('feedbackTitle'),
@@ -609,8 +627,68 @@
       }
       saveQueueToStorage();
       renderTurnStack();
+      renderLockedTurnsDisplay();
       refreshInlineDuplicateState();
     });
+
+    devicesRef.on('value', (snapshot) => {
+      state.devicesMap = snapshot.val() || {};
+      renderLockedTurnsDisplay();
+      renderTurnStack();
+    });
+
+    function getLockedTurnsForCurrentDevice() {
+      const entries = Object.entries(state.devicesMap || {});
+      return entries
+        .filter(([, rec]) => rec && rec.deviceUuid === DEVICE_UUID)
+        .map(([key, rec]) => {
+          const matchedQueueItem = state.queue.find((item) => {
+            const dKey = normalizeTurnKey(item.driverName);
+            const tKey = normalizeTurnKey(item.turnNumber);
+            const rKey = normalizeTurnKey(rec.turnId || key);
+            return dKey === rKey || tKey === rKey || normalizeTurnKey(item.id) === normalizeTurnKey(rec.turnId);
+          });
+          return {
+            key,
+            turnId: rec.turnId || key,
+            turnNumber: matchedQueueItem ? `#${matchedQueueItem.turnNumber}` : null,
+            driverName: matchedQueueItem ? matchedQueueItem.driverName : (rec.turnId || key)
+          };
+        });
+    }
+
+    function renderLockedTurnsDisplay() {
+      const allLocks = Object.values(state.devicesMap || {}).filter((rec) => rec && rec.deviceUuid);
+      const myLocks = getLockedTurnsForCurrentDevice();
+
+      elements.allLocksCount.textContent = `${allLocks.length} Total Locks`;
+
+      if (myLocks.length === 0) {
+        elements.lockedTurnDisplay.innerHTML = `
+          <span class="text-xs font-mono text-slate-400">None locked to this device</span>
+        `;
+        elements.deviceLockStatusBadge.textContent = 'Unlocked';
+        elements.deviceLockStatusBadge.className =
+          'text-[11px] font-semibold uppercase tracking-wide px-2.5 py-1 rounded-xl bg-slate-800 text-slate-300 border border-slate-700';
+        return;
+      }
+
+      elements.deviceLockStatusBadge.textContent = 'Device Locked';
+      elements.deviceLockStatusBadge.className =
+        'text-[11px] font-semibold uppercase tracking-wide px-2.5 py-1 rounded-xl bg-amber-500/15 text-amber-300 border border-amber-400/35';
+
+      elements.lockedTurnDisplay.innerHTML = myLocks.map((lock) => {
+        const label = lock.turnNumber
+          ? `${escapeHtml(lock.turnNumber)} • ${escapeHtml(lock.driverName)}`
+          : escapeHtml(lock.driverName);
+        return `
+          <span class="inline-flex items-center gap-1.5 font-mono text-xs font-bold px-2.5 py-1 rounded-xl bg-emerald-500/15 text-emerald-200 border border-emerald-400/35">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+            ${label}
+          </span>
+        `;
+      }).join('');
+    }
 
     function refreshInlineDuplicateState() {
       const rawVal = elements.driverInput.value.trim();
@@ -766,6 +844,7 @@
         const isNext = index === 0;
         const isSelected = item.id === state.selectedId;
         const shortDev = item.deviceUuid ? String(item.deviceUuid).slice(0, 8) : '--';
+        const isLockedHere = item.deviceUuid && item.deviceUuid === DEVICE_UUID;
 
         const cardClasses = isNext
           ? 'next-turn-3d next-turn-pulse bg-gradient-to-r from-emerald-950/90 via-emerald-900/65 to-teal-950/85 border-2 border-emerald-400/80'
@@ -778,6 +857,10 @@
         const badgeHtml = isNext
           ? `<span class="inline-flex items-center gap-1 text-[11px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-400 text-slate-950">NEXT TURN</span>`
           : `<span class="inline-flex items-center text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-700/80 text-slate-300">Queue #${index + 1}</span>`;
+
+        const lockBadgeHtml = isLockedHere
+          ? `<span class="inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 border border-amber-400/40">Locked Here</span>`
+          : '';
 
         return `
           <div
@@ -793,8 +876,9 @@
                   #${escapeHtml(item.turnNumber)}
                 </div>
                 <div class="min-w-0">
-                  <div class="flex flex-wrap items-center gap-2">
+                  <div class="flex flex-wrap items-center gap-1.5">
                     ${badgeHtml}
+                    ${lockBadgeHtml}
                     <span class="text-xs font-mono text-slate-300/90">
                       ${Number(item.distanceKm).toFixed(2)} km • Dev:${escapeHtml(shortDev)}
                     </span>
@@ -892,7 +976,6 @@
       });
     }
 
-    // Atomic Firebase transaction so two concurrent taps cannot insert duplicate Turn/Driver IDs
     async function addTurnToQueueAtomic(driverName, distanceKm, sourceLabel, sessionToken) {
       const targetKey = normalizeTurnKey(driverName);
 
@@ -916,7 +999,7 @@
         });
 
         if (alreadyExists) {
-          return; // Abort transaction on duplicate
+          return;
         }
 
         const turnNumber = nextCounter;
@@ -964,7 +1047,6 @@
         return;
       }
 
-      // 1. Immediate duplicate check against current queue
       const localDup = findDuplicateInQueue(driverName);
       if (localDup) {
         refreshInlineDuplicateState();
@@ -981,7 +1063,6 @@
       updateTelemetry('Verifying device & checking GPS...', null, false);
 
       try {
-        // 2. Device UUID lock check
         const deviceCheck = await verifyAndBindDevice(driverName);
         if (!deviceCheck.allowed) {
           const shortOwner = String(deviceCheck.lockedTo).slice(0, 8);
@@ -994,7 +1075,6 @@
           return;
         }
 
-        // 3. GPS & 20 km geofence check
         const coords = await getCurrentCoords();
         const distKm = calculateHaversineKm(
           coords.lat,
@@ -1014,7 +1094,6 @@
           return;
         }
 
-        // 4. Atomic duplicate-safe insert into queue
         const queueResult = await addTurnToQueueAtomic(
           driverName,
           distKm,
@@ -1037,10 +1116,11 @@
         updateTelemetry(`Verified inside 20 km (${coords.source})`, distKm, true);
         elements.driverInput.value = '';
         refreshInlineDuplicateState();
+        renderLockedTurnsDisplay();
 
         showFeedback(
           'success',
-          `Turn #${assignedTurn} Assigned!`,
+          `Turn #${assignedTurn} Assigned & Locked!`,
           `${driverName} is ${distKm.toFixed(2)} km from Katunayake Airport (within 20 km), locked to this device, and added to the queue.`
         );
       } catch (err) {
@@ -1086,6 +1166,7 @@
       saveQueueToStorage();
       await syncQueueToCloud(state.queue, state.nextTurnCounter);
       renderTurnStack();
+      renderLockedTurnsDisplay();
       refreshInlineDuplicateState();
 
       showFeedback(
@@ -1110,6 +1191,7 @@
         'Device Lock Reset',
         `Phone binding for "${targetId}" has been cleared. It can now be bound to a device on next login.`
       );
+      renderLockedTurnsDisplay();
       renderTurnStack();
     }
 
@@ -1122,6 +1204,7 @@
       saveQueueToStorage();
       await syncQueueToCloud(state.queue, state.nextTurnCounter);
       renderTurnStack();
+      renderLockedTurnsDisplay();
       refreshInlineDuplicateState();
 
       if (target) {
@@ -1138,6 +1221,7 @@
       saveQueueToStorage();
       await syncQueueToCloud([], 1);
       renderTurnStack();
+      renderLockedTurnsDisplay();
       refreshInlineDuplicateState();
       showFeedback('info', 'Turn Stack Cleared', 'All active turns have been cleared and the turn counter reset to #1.');
     }
@@ -1219,6 +1303,7 @@
     elements.deviceIdBadge.textContent = `Dev:${DEVICE_UUID.slice(0, 8)}`;
     renderRepMode();
     renderTurnStack();
+    renderLockedTurnsDisplay();
     refreshInlineDuplicateState();
     bindEvents();
     init3DTilt();
