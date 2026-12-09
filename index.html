@@ -1,448 +1,4 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Katunayake 20km GPS Turn Queue & Geofence Login</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
-
-  <style>
-    body {
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-      background-color: #090d16;
-      color: #f8fafc;
-      overflow-x: hidden;
-    }
-
-    .scene-3d {
-      perspective: 1100px;
-    }
-
-    .box-3d {
-      transform-style: preserve-3d;
-      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s ease;
-      box-shadow:
-        0 24px 50px -12px rgba(0, 0, 0, 0.72),
-        0 0 0 1px rgba(148, 163, 184, 0.16),
-        inset 0 1px 0 0 rgba(255, 255, 255, 0.18),
-        inset 0 -8px 18px -6px rgba(2, 6, 23, 0.85);
-    }
-
-    .next-turn-3d {
-      transform: translateZ(24px);
-      box-shadow:
-        0 18px 34px -8px rgba(16, 185, 129, 0.35),
-        0 8px 16px -4px rgba(0, 0, 0, 0.65),
-        inset 0 1px 0 0 rgba(255, 255, 255, 0.35),
-        inset 0 -4px 10px -2px rgba(6, 78, 59, 0.65);
-    }
-
-    .stack-item-3d {
-      transform: translateZ(6px);
-      transition: transform 0.18s ease, background-color 0.18s ease, border-color 0.18s ease;
-      box-shadow:
-        0 8px 18px -6px rgba(0, 0, 0, 0.55),
-        inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
-    }
-
-    .stack-item-3d:hover {
-      transform: translateZ(14px) translateY(-1px);
-    }
-
-    @keyframes pulseGlow {
-      0%, 100% {
-        box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55);
-      }
-      50% {
-        box-shadow: 0 0 0 8px rgba(16, 185, 129, 0);
-      }
-    }
-
-    .next-turn-pulse {
-      animation: pulseGlow 2.2s infinite;
-    }
-
-    .custom-scroll::-webkit-scrollbar {
-      width: 6px;
-    }
-    .custom-scroll::-webkit-scrollbar-track {
-      background: rgba(15, 23, 42, 0.5);
-      border-radius: 9999px;
-    }
-    .custom-scroll::-webkit-scrollbar-thumb {
-      background: rgba(100, 116, 139, 0.45);
-      border-radius: 9999px;
-    }
-  </style>
-
-  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
-</head>
-<body class="min-h-screen bg-slate-950 text-slate-100 antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
-  <div class="mx-auto max-w-xl min-h-screen px-4 py-5 sm:px-6 sm:py-8 flex flex-col gap-5">
-
-    <!-- Top Header & Airport Geofence Status Banner -->
-    <header class="rounded-3xl bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950/60 border border-slate-800/90 p-4 sm:p-5 shadow-2xl">
-      <div class="flex items-start justify-between gap-3">
-        <div class="flex items-center gap-3">
-          <div class="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center shrink-0">
-            <svg class="w-6 h-6 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"></path>
-            </svg>
-          </div>
-          <div>
-            <div class="flex flex-wrap items-center gap-2">
-              <span class="text-xs font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-400/30">
-                BIA • CMB
-              </span>
-              <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
-                20 km Radius
-              </span>
-            </div>
-            <h1 class="text-lg sm:text-xl font-extrabold tracking-tight text-white mt-1">
-              Katunayake Turn Queue
-            </h1>
-            <p class="text-xs text-slate-400">
-              Center: 7.1808° N, 79.8841° E • Geofence: ≤ 20.00 km
-            </p>
-          </div>
-        </div>
-
-        <!-- Rep Mode Toggle Pill -->
-        <button
-          id="repModeToggle"
-          type="button"
-          class="shrink-0 rounded-2xl px-3.5 py-2 text-xs font-bold border transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer bg-slate-800/90 text-slate-200 border-slate-700 hover:border-amber-400/50 hover:text-amber-300"
-          aria-pressed="false"
-        >
-          <svg class="w-4 h-4 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-          </svg>
-          <span id="repModeLabel">Rep: OFF</span>
-        </button>
-      </div>
-
-      <!-- Allocated Turn Number Display Card for This Unit -->
-      <div id="unitTurnCard" class="mt-4 rounded-2xl bg-slate-950/90 border border-slate-800 px-4 py-3 flex items-center justify-between gap-3">
-        <div class="min-w-0">
-          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-            This Unit Allocated Turn No
-          </div>
-          <div id="unitTurnSubtext" class="text-xs text-slate-300 truncate mt-0.5">
-            Not in queue yet — log in below within 20 km
-          </div>
-        </div>
-        <div class="shrink-0 text-right">
-          <span
-            id="unitAllocatedTurnBadge"
-            class="inline-flex items-center justify-center min-w-[68px] px-3.5 py-1.5 rounded-2xl bg-slate-800 border border-slate-700 font-black text-xl text-slate-400"
-          >
-            --
-          </span>
-        </div>
-      </div>
-
-      <!-- Live Telemetry & Device Lock Readout -->
-      <div id="telemetryBar" class="mt-3.5 pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-        <div class="flex items-center gap-2">
-          <span id="gpsStatusDot" class="inline-block w-2.5 h-2.5 rounded-full bg-slate-500"></span>
-          <span id="gpsStatusText">Ready for GPS login check</span>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <span id="phoneLockBadge" class="font-mono text-[11px] text-slate-300 bg-slate-800/80 px-2 py-1 rounded-xl border border-slate-700/70">
-            Lock: Unlocked
-          </span>
-          <span id="deviceIdBadge" class="font-mono text-[11px] text-slate-400 bg-slate-800/80 px-2 py-1 rounded-xl border border-slate-700/70">
-            Dev: --
-          </span>
-          <div id="distanceReadout" class="font-mono text-slate-300 bg-slate-800/80 px-2.5 py-1 rounded-xl border border-slate-700/70">
-            Dist: -- km
-          </div>
-        </div>
-      </div>
-    </header>
-
-    <!-- Feedback Alert Banner -->
-    <div id="feedbackBanner" class="hidden rounded-2xl border p-4 transition-all" role="status" aria-live="polite">
-      <div class="flex items-start gap-3">
-        <div id="feedbackIcon" class="mt-0.5 shrink-0"></div>
-        <div class="flex-1 min-w-0">
-          <p id="feedbackTitle" class="font-extrabold text-sm sm:text-base"></p>
-          <p id="feedbackMessage" class="text-xs sm:text-sm mt-0.5 opacity-95"></p>
-        </div>
-        <button
-          id="dismissFeedbackBtn"
-          type="button"
-          class="text-xs font-semibold px-2.5 py-1 rounded-xl bg-black/25 hover:bg-black/40 transition cursor-pointer"
-        >
-          Hide
-        </button>
-      </div>
-    </div>
-
-    <!-- Phone Login Card -->
-    <section aria-labelledby="loginHeading" class="rounded-3xl bg-slate-900/95 border border-slate-800 p-4 sm:p-5 shadow-xl">
-      <div class="flex items-center justify-between mb-3.5">
-        <div>
-          <h2 id="loginHeading" class="text-base sm:text-lg font-bold text-white">
-            Driver / Turn Login
-          </h2>
-          <p class="text-xs text-slate-400">
-            1 phone = 1 Turn ID until Reset Device Lock is pressed.
-          </p>
-        </div>
-        <span class="text-[11px] font-semibold uppercase tracking-wide px-2.5 py-1 rounded-xl bg-slate-800 text-slate-300 border border-slate-700">
-          1:1 Device Lock
-        </span>
-      </div>
-
-      <form id="loginForm" class="space-y-3.5" novalidate>
-        <div>
-          <label for="driverInput" class="block text-xs font-semibold text-slate-300 mb-1.5">
-            Turn Number or Driver ID <span class="text-rose-400">*</span>
-          </label>
-          <input
-            id="driverInput"
-            name="driver"
-            type="text"
-            required
-            autocomplete="off"
-            placeholder="e.g., TURN-12 or CAB-104"
-            class="w-full rounded-2xl bg-slate-950 border border-slate-700/90 focus:border-emerald-400 focus:ring-2 focus:ring-emerald-400/20 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none transition"
-          />
-        </div>
-
-        <button
-          id="gpsLoginBtn"
-          type="submit"
-          class="w-full rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 active:scale-[0.99] text-slate-950 font-extrabold text-sm sm:text-base py-3.5 px-4 shadow-lg shadow-emerald-500/20 transition flex items-center justify-center gap-2 cursor-pointer"
-        >
-          <svg id="gpsBtnIcon" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="3"></circle>
-            <path d="M12 2v3"></path>
-            <path d="M12 19v3"></path>
-            <path d="M2 12h3"></path>
-            <path d="M19 12h3"></path>
-          </svg>
-          <span id="gpsBtnText">Verify Device &amp; Check 20 km GPS</span>
-        </button>
-      </form>
-
-      <!-- Collapsible GPS Simulator -->
-      <div class="mt-4 pt-3.5 border-t border-slate-800/80">
-        <button
-          id="toggleSimBtn"
-          type="button"
-          class="w-full flex items-center justify-between text-xs font-semibold text-slate-400 hover:text-slate-200 transition py-1 cursor-pointer"
-          aria-expanded="false"
-          aria-controls="simPanel"
-        >
-          <span class="flex items-center gap-1.5">
-            <svg class="w-4 h-4 text-sky-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
-              <circle cx="12" cy="10" r="3"></circle>
-            </svg>
-            Test Location Simulator (Inside / Outside 20 km / Custom)
-          </span>
-          <span id="simChevron" class="text-slate-500">▼</span>
-        </button>
-
-        <div id="simPanel" class="hidden mt-3 space-y-3 rounded-2xl bg-slate-950/80 border border-slate-800 p-3.5">
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <button
-              id="simInsideBtn"
-              type="button"
-              class="rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 font-bold text-xs py-2.5 px-3 transition active:scale-95 cursor-pointer text-left"
-            >
-              <div>Simulate Inside 20 km</div>
-              <div class="text-[11px] font-normal text-emerald-400/80 mt-0.5">Negombo (~7.5 km from BIA)</div>
-            </button>
-
-            <button
-              id="simOutsideBtn"
-              type="button"
-              class="rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 font-bold text-xs py-2.5 px-3 transition active:scale-95 cursor-pointer text-left"
-            >
-              <div>Simulate Outside 20 km</div>
-              <div class="text-[11px] font-normal text-rose-400/80 mt-0.5">Colombo Fort (~29 km from BIA)</div>
-            </button>
-          </div>
-
-          <div class="grid grid-cols-2 gap-2">
-            <div>
-              <label for="customLatInput" class="block text-[11px] font-medium text-slate-400 mb-1">Custom Latitude</label>
-              <input
-                id="customLatInput"
-                type="number"
-                step="any"
-                placeholder="7.1808"
-                class="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs font-mono text-white outline-none focus:border-sky-400"
-              />
-            </div>
-            <div>
-              <label for="customLngInput" class="block text-[11px] font-medium text-slate-400 mb-1">Custom Longitude</label>
-              <input
-                id="customLngInput"
-                type="number"
-                step="any"
-                placeholder="79.8841"
-                class="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs font-mono text-white outline-none focus:border-sky-400"
-              />
-            </div>
-          </div>
-
-          <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <button
-              id="simCustomBtn"
-              type="button"
-              class="rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-bold text-xs py-2 px-3.5 transition active:scale-95 cursor-pointer"
-            >
-              Test Custom Coordinates
-            </button>
-
-            <label class="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
-              <input id="forceSimCheckbox" type="checkbox" class="rounded border-slate-600 bg-slate-800 text-emerald-500 focus:ring-emerald-500" />
-              <span>Always use simulated coords on Login</span>
-            </label>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 3D Turn Stack Box -->
-    <section aria-labelledby="stackHeading" class="scene-3d flex-1 flex flex-col">
-      <div class="flex items-center justify-between mb-2.5 px-1">
-        <div>
-          <h2 id="stackHeading" class="text-base sm:text-lg font-bold text-white flex items-center gap-2">
-            <span>Turn Stack</span>
-            <span id="queueCountBadge" class="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
-              0 Active
-            </span>
-          </h2>
-          <p class="text-xs text-slate-400">
-            Tap a card to select it for Rep actions; tilt box to inspect depth.
-          </p>
-        </div>
-        <span id="syncModeBadge" class="text-[11px] font-semibold text-amber-300/90 bg-amber-500/10 border border-amber-400/25 px-2.5 py-1 rounded-xl">
-          Live Sync
-        </span>
-      </div>
-
-      <div
-        id="turnBox3D"
-        class="box-3d relative rounded-3xl bg-gradient-to-b from-slate-900 via-slate-900/95 to-slate-950 p-4 sm:p-5 flex-1 flex flex-col justify-between"
-      >
-        <div class="flex items-center justify-between pb-3 mb-3 border-b border-slate-800/90">
-          <div class="flex items-center gap-2">
-            <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-sm shadow-emerald-400"></span>
-            <span class="text-xs font-bold uppercase tracking-wider text-slate-300">
-              3D Number Stack (1 → N)
-            </span>
-          </div>
-          <span class="text-[11px] font-mono text-slate-400">
-            Index 0 = Next Turn
-          </span>
-        </div>
-
-        <div id="turnStackList" class="space-y-3 custom-scroll max-h-[420px] overflow-y-auto pr-1 py-1"></div>
-
-        <div id="emptyStackState" class="hidden py-10 px-4 text-center">
-          <div class="w-14 h-14 mx-auto rounded-2xl bg-slate-800/90 border border-slate-700 flex items-center justify-center mb-3">
-            <svg class="w-7 h-7 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="3" y="4" width="18" height="4" rx="1"></rect>
-              <rect x="3" y="10" width="18" height="4" rx="1"></rect>
-              <rect x="3" y="16" width="18" height="4" rx="1"></rect>
-            </svg>
-          </div>
-          <p class="text-sm font-bold text-slate-200">Turn stack is currently empty</p>
-          <p class="text-xs text-slate-400 mt-1 max-w-xs mx-auto">
-            Log in from within 20 km of Katunayake Airport to take the next sequential turn number.
-          </p>
-        </div>
-      </div>
-    </section>
-
-    <!-- Rep Turn & Device Lock Control Panel -->
-    <section id="repPanel" aria-labelledby="repHeading" class="rounded-3xl bg-gradient-to-br from-slate-900 to-amber-950/25 border border-amber-500/30 p-4 sm:p-5 shadow-xl">
-      <div class="flex flex-wrap items-center justify-between gap-2 mb-3.5">
-        <div>
-          <h2 id="repHeading" class="text-base font-bold text-amber-300 flex items-center gap-2">
-            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-            </svg>
-            <span>Rep Turn &amp; Device Controls</span>
-          </h2>
-          <p id="repStatusHint" class="text-xs text-slate-400 mt-0.5">
-            Select a stack item, type a Turn ID, or unlock this phone's active lock.
-          </p>
-        </div>
-        <span id="selectedIndicator" class="text-xs font-mono px-2.5 py-1 rounded-xl bg-slate-800 text-slate-300 border border-slate-700">
-          Selected: None
-        </span>
-      </div>
-
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-        <button
-          id="completeNextTurnBtn"
-          type="button"
-          class="rounded-2xl bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 disabled:border-slate-700 text-slate-950 font-extrabold text-xs sm:text-sm py-3 px-3.5 border border-emerald-400/40 transition active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
-        >
-          <span>Complete / Next Turn</span>
-        </button>
-
-        <button
-          id="resetDeviceBtn"
-          type="button"
-          class="rounded-2xl bg-sky-500/20 hover:bg-sky-500/30 disabled:bg-slate-800/70 disabled:text-slate-500 text-sky-200 font-bold text-xs sm:text-sm py-3 px-3.5 border border-sky-400/40 disabled:border-slate-700 transition active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
-        >
-          <span>Reset Device Lock</span>
-        </button>
-
-        <button
-          id="removeSelectedBtn"
-          type="button"
-          class="rounded-2xl bg-amber-500/20 hover:bg-amber-500/30 disabled:bg-slate-800/70 disabled:text-slate-500 text-amber-200 font-bold text-xs sm:text-sm py-3 px-3.5 border border-amber-400/40 disabled:border-slate-700 transition active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
-        >
-          <span>Remove Selected</span>
-        </button>
-
-        <button
-          id="resetStackBtn"
-          type="button"
-          class="rounded-2xl bg-rose-500/15 hover:bg-rose-500/25 disabled:bg-slate-800/70 disabled:text-slate-500 text-rose-300 font-bold text-xs sm:text-sm py-3 px-3.5 border border-rose-500/35 disabled:border-slate-700 transition active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
-        >
-          <span>Reset / Clear Stack</span>
-        </button>
-      </div>
-
-      <div id="confirmResetBar" class="hidden mt-3 rounded-2xl bg-rose-950/60 border border-rose-500/40 p-3 flex flex-wrap items-center justify-between gap-2">
-        <span class="text-xs font-semibold text-rose-200">
-          Clear all turns from the Katunayake queue?
-        </span>
-        <div class="flex items-center gap-2">
-          <button
-            id="confirmResetYesBtn"
-            type="button"
-            class="rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-bold text-xs px-3 py-1.5 cursor-pointer"
-          >
-            Yes, Clear All
-          </button>
-          <button
-            id="confirmResetNoBtn"
-            type="button"
-            class="rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs px-3 py-1.5 cursor-pointer"
-          >
-            Cancel
-          </button>
-        </div>
-      </div>
-    </section>
-  </div>
-
-  <script>
+<script>
     const KATUNAYAKE_AIRPORT = {
       name: 'Katunayake Airport (BIA)',
       lat: 7.1808,
@@ -549,10 +105,8 @@
       confirmResetNoBtn: document.getElementById('confirmResetNoBtn')
     };
 
-    // Crash-safe Firebase setup
     let db = null;
     let queueRef = null;
-    let devicesRef = null;
     let deviceLocksRef = null;
 
     try {
@@ -560,7 +114,6 @@
         firebase.initializeApp(firebaseConfig);
         db = firebase.database();
         queueRef = db.ref('turnSystem/queue');
-        devicesRef = db.ref('turnSystem/devices');
         deviceLocksRef = db.ref('turnSystem/deviceLocks');
       } else {
         elements.syncModeBadge.textContent = 'Local Mode';
@@ -613,6 +166,14 @@
       });
     }
 
+    function syncDeviceLockToCloud(lockObj) {
+      if (!deviceLocksRef) return Promise.resolve();
+      const target = deviceLocksRef.child(DEVICE_UUID);
+      return (lockObj ? target.set(lockObj) : target.remove()).catch((err) => {
+        console.warn('Firebase lock sync warning:', err);
+      });
+    }
+
     function loadInitialState() {
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
@@ -640,4 +201,406 @@
       elements.feedbackBanner.classList.remove(
         'hidden',
         'bg-rose-950/85', 'border-rose-500/50', 'text-rose-100',
-        'bg-emerald-950/85', 'border-emerald-500/
+        'bg-emerald-950/85', 'border-emerald-500/50', 'text-emerald-100',
+        'bg-amber-950/85', 'border-amber-500/50', 'text-amber-100'
+      );
+
+      if (type === 'success') {
+        elements.feedbackBanner.classList.add('bg-emerald-950/85', 'border-emerald-500/50', 'text-emerald-100');
+        elements.feedbackIcon.innerHTML = '<span class="inline-block w-2.5 h-2.5 mt-1.5 rounded-full bg-emerald-400"></span>';
+      } else if (type === 'warn') {
+        elements.feedbackBanner.classList.add('bg-amber-950/85', 'border-amber-500/50', 'text-amber-100');
+        elements.feedbackIcon.innerHTML = '<span class="inline-block w-2.5 h-2.5 mt-1.5 rounded-full bg-amber-400"></span>';
+      } else {
+        elements.feedbackBanner.classList.add('bg-rose-950/85', 'border-rose-500/50', 'text-rose-100');
+        elements.feedbackIcon.innerHTML = '<span class="inline-block w-2.5 h-2.5 mt-1.5 rounded-full bg-rose-400"></span>';
+      }
+
+      elements.feedbackTitle.textContent = title;
+      elements.feedbackMessage.textContent = message;
+    }
+
+    function updateHeaderStatus() {
+      elements.deviceIdBadge.textContent = 'Dev: ' + DEVICE_UUID.slice(0, 8);
+
+      if (state.currentPhoneLock && state.currentPhoneLock.turnKey) {
+        elements.phoneLockBadge.textContent = 'Lock: ' + state.currentPhoneLock.driverId + ' (#' + state.currentPhoneLock.turnNumber + ')';
+        elements.phoneLockBadge.className = 'font-mono text-[11px] text-amber-300 bg-amber-500/15 px-2 py-1 rounded-xl border border-amber-400/35';
+
+        const activeTurn = state.queue.find((item) => item.id === state.currentPhoneLock.turnKey);
+        if (activeTurn) {
+          elements.unitAllocatedTurnBadge.textContent = '#' + activeTurn.turnNumber;
+          elements.unitAllocatedTurnBadge.className = 'inline-flex items-center justify-center min-w-[68px] px-3.5 py-1.5 rounded-2xl bg-emerald-500/20 border border-emerald-400/50 font-black text-xl text-emerald-300';
+          elements.unitTurnSubtext.textContent = activeTurn.driverId + ' is active in the stack';
+        } else {
+          elements.unitAllocatedTurnBadge.textContent = '#' + state.currentPhoneLock.turnNumber;
+          elements.unitAllocatedTurnBadge.className = 'inline-flex items-center justify-center min-w-[68px] px-3.5 py-1.5 rounded-2xl bg-amber-500/15 border border-amber-400/40 font-black text-xl text-amber-300';
+          elements.unitTurnSubtext.textContent = state.currentPhoneLock.driverId + ' (locked; press Reset Device Lock to re-enter)';
+        }
+      } else {
+        elements.phoneLockBadge.textContent = 'Lock: Unlocked';
+        elements.phoneLockBadge.className = 'font-mono text-[11px] text-slate-300 bg-slate-800/80 px-2 py-1 rounded-xl border border-slate-700/70';
+        elements.unitAllocatedTurnBadge.textContent = '--';
+        elements.unitAllocatedTurnBadge.className = 'inline-flex items-center justify-center min-w-[68px] px-3.5 py-1.5 rounded-2xl bg-slate-800 border border-slate-700 font-black text-xl text-slate-400';
+        elements.unitTurnSubtext.textContent = 'Not in queue yet — log in below within 20 km';
+      }
+
+      elements.repModeToggle.setAttribute('aria-pressed', String(state.repModeActive));
+      if (state.repModeActive) {
+        elements.repModeLabel.textContent = 'Rep: ON';
+        elements.repModeToggle.className = 'shrink-0 rounded-2xl px-3.5 py-2 text-xs font-bold border transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer bg-amber-500/20 text-amber-300 border-amber-400/60';
+        elements.repStatusHint.textContent = 'Rep mode active: complete turns, remove selected items, or reset locks/stack.';
+      } else {
+        elements.repModeLabel.textContent = 'Rep: OFF';
+        elements.repModeToggle.className = 'shrink-0 rounded-2xl px-3.5 py-2 text-xs font-bold border transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer bg-slate-800/90 text-slate-200 border-slate-700 hover:border-amber-400/50 hover:text-amber-300';
+        elements.repStatusHint.textContent = 'Toggle Rep: ON for full queue management (Reset Device Lock works anytime).';
+      }
+
+      const selectedItem = state.queue.find((item) => item.id === state.selectedId);
+      elements.selectedIndicator.textContent = selectedItem
+        ? 'Selected: #' + selectedItem.turnNumber + ' (' + selectedItem.driverId + ')'
+        : 'Selected: None';
+
+      elements.completeNextTurnBtn.disabled = !state.repModeActive || state.queue.length === 0;
+      elements.resetDeviceBtn.disabled = !state.currentPhoneLock && !state.repModeActive;
+      elements.removeSelectedBtn.disabled = !state.repModeActive || !selectedItem;
+      elements.resetStackBtn.disabled = !state.repModeActive || state.queue.length === 0;
+    }
+
+    function renderStack() {
+      elements.queueCountBadge.textContent = state.queue.length + ' Active';
+      elements.turnStackList.innerHTML = '';
+
+      if (state.queue.length === 0) {
+        elements.emptyStackState.classList.remove('hidden');
+        updateHeaderStatus();
+        return;
+      }
+
+      elements.emptyStackState.classList.add('hidden');
+
+      state.queue.forEach((entry, index) => {
+        const isNext = index === 0;
+        const isSelected = entry.id === state.selectedId;
+        const isOwnTurn = state.currentPhoneLock && state.currentPhoneLock.turnKey === entry.id;
+
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = [
+          'stack-item-3d w-full text-left rounded-2xl p-3.5 border flex items-center justify-between gap-3 cursor-pointer',
+          isNext ? 'next-turn-3d next-turn-pulse bg-gradient-to-r from-emerald-950/90 via-slate-900 to-teal-950/80 border-emerald-400/60' : 'bg-slate-900/90 border-slate-800 hover:border-slate-600',
+          isSelected ? 'ring-2 ring-amber-400 border-amber-400' : ''
+        ].join(' ');
+
+        card.innerHTML = `
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-11 h-11 rounded-xl flex flex-col items-center justify-center shrink-0 font-black ${isNext ? 'bg-emerald-400 text-slate-950' : 'bg-slate-800 text-slate-200 border border-slate-700'}">
+              <span class="text-[10px] uppercase leading-none opacity-75">Turn</span>
+              <span class="text-base leading-tight">#${entry.turnNumber}</span>
+            </div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-extrabold text-sm text-white truncate">${entry.driverId}</span>
+                ${isNext ? '<span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">Next Turn</span>' : ''}
+                ${isOwnTurn ? '<span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-400/40">This Phone</span>' : ''}
+              </div>
+              <p class="text-[11px] text-slate-400 font-mono mt-0.5">
+                ${Number(entry.distanceKm).toFixed(2)} km from BIA • Pos ${index + 1}
+              </p>
+            </div>
+          </div>
+          <div class="text-right shrink-0 text-[11px] font-mono text-slate-400">
+            ${new Date(entry.joinedAt || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+          </div>
+        `;
+
+        card.addEventListener('click', () => {
+          state.selectedId = state.selectedId === entry.id ? null : entry.id;
+          renderStack();
+        });
+
+        elements.turnStackList.appendChild(card);
+      });
+
+      updateHeaderStatus();
+    }
+
+    function acquireCoords() {
+      const customLat = parseFloat(elements.customLatInput.value);
+      const customLng = parseFloat(elements.customLngInput.value);
+      const hasCustom = !Number.isNaN(customLat) && !Number.isNaN(customLng);
+
+      if (elements.forceSimCheckbox.checked) {
+        if (hasCustom) {
+          return Promise.resolve({ lat: customLat, lng: customLng, source: 'Custom Simulated GPS' });
+        }
+        if (state.lastSimulatedCoords) {
+          return Promise.resolve({ ...state.lastSimulatedCoords, source: 'Simulated GPS' });
+        }
+      }
+
+      if (!navigator.geolocation) {
+        if (state.lastSimulatedCoords) {
+          return Promise.resolve({ ...state.lastSimulatedCoords, source: 'Simulated GPS' });
+        }
+        return Promise.reject(new Error('Geolocation is not supported on this browser. Use the Location Simulator below.'));
+      }
+
+      return new Promise((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            resolve({
+              lat: pos.coords.latitude,
+              lng: pos.coords.longitude,
+              source: 'Live GPS'
+            });
+          },
+          (err) => {
+            if (state.lastSimulatedCoords) {
+              resolve({ ...state.lastSimulatedCoords, source: 'Simulated GPS (Fallback)' });
+            } else {
+              reject(new Error(err.message || 'GPS permission denied or unavailable. Use the Location Simulator below.'));
+            }
+          },
+          { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+        );
+      });
+    }
+
+    async function handleTurnLogin(event) {
+      event.preventDefault();
+
+      const rawDriverId = elements.driverInput.value.trim();
+      if (!rawDriverId) {
+        showFeedback('error', 'Turn Number or Driver ID Required', 'Enter a Turn Number or Driver ID before checking GPS.');
+        elements.driverInput.focus();
+        return;
+      }
+
+      if (state.currentPhoneLock && state.currentPhoneLock.turnKey) {
+        showFeedback(
+          'warn',
+          'Phone Already Locked to a Turn',
+          `This device is locked to ${state.currentPhoneLock.driverId} (Turn #${state.currentPhoneLock.turnNumber}). Press "Reset Device Lock" to issue a new turn on this phone.`
+        );
+        return;
+      }
+
+      const turnKey = normalizeTurnKey(rawDriverId);
+      const alreadyInQueue = state.queue.some((item) => item.id === turnKey || item.driverId.toUpperCase() === rawDriverId.toUpperCase());
+      if (alreadyInQueue) {
+        showFeedback('error', 'Duplicate Turn / Driver ID', `${rawDriverId} is already active in the Katunayake turn stack.`);
+        return;
+      }
+
+      elements.gpsLoginBtn.disabled = true;
+      elements.gpsBtnText.textContent = 'Checking 20 km Geofence...';
+      elements.gpsStatusDot.className = 'inline-block w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse';
+      elements.gpsStatusText.textContent = 'Reading location...';
+
+      try {
+        const coords = await acquireCoords();
+        const distanceKm = calculateHaversineKm(
+          coords.lat,
+          coords.lng,
+          KATUNAYAKE_AIRPORT.lat,
+          KATUNAYAKE_AIRPORT.lng
+        );
+
+        elements.distanceReadout.textContent = 'Dist: ' + distanceKm.toFixed(2) + ' km';
+
+        if (distanceKm > KATUNAYAKE_AIRPORT.radiusKm) {
+          elements.gpsStatusDot.className = 'inline-block w-2.5 h-2.5 rounded-full bg-rose-500';
+          elements.gpsStatusText.textContent = `Outside 20 km (${distanceKm.toFixed(2)} km)`;
+          showFeedback(
+            'error',
+            'Outside 20 km Geofence',
+            `Your position (${coords.source}) is ${distanceKm.toFixed(2)} km from Katunayake Airport. You must be within ${KATUNAYAKE_AIRPORT.radiusKm}.00 km to join the turn stack.`
+          );
+          return;
+        }
+
+        const allocatedNumber = state.nextTurnCounter;
+        const newEntry = {
+          id: turnKey,
+          driverId: rawDriverId,
+          turnNumber: allocatedNumber,
+          distanceKm: Number(distanceKm.toFixed(2)),
+          deviceId: DEVICE_UUID,
+          joinedAt: Date.now()
+        };
+
+        state.queue.push(newEntry);
+        state.nextTurnCounter = allocatedNumber + 1;
+        state.selectedId = newEntry.id;
+
+        const lockRecord = {
+          turnKey: newEntry.id,
+          driverId: newEntry.driverId,
+          turnNumber: newEntry.turnNumber,
+          deviceId: DEVICE_UUID,
+          lockedAt: Date.now()
+        };
+        state.currentPhoneLock = lockRecord;
+
+        saveQueueToStorage();
+        saveLocalPhoneLock(lockRecord);
+        await Promise.all([
+          syncQueueToCloud(state.queue, state.nextTurnCounter),
+          syncDeviceLockToCloud(lockRecord)
+        ]);
+
+        elements.gpsStatusDot.className = 'inline-block w-2.5 h-2.5 rounded-full bg-emerald-400';
+        elements.gpsStatusText.textContent = `Inside 20 km (${distanceKm.toFixed(2)} km)`;
+        elements.driverInput.value = '';
+
+        renderStack();
+        showFeedback(
+          'success',
+          `Turn #${allocatedNumber} Added to Stack`,
+          `${rawDriverId} joined at position ${state.queue.length} (${distanceKm.toFixed(2)} km from BIA via ${coords.source}).`
+        );
+      } catch (err) {
+        elements.gpsStatusDot.className = 'inline-block w-2.5 h-2.5 rounded-full bg-rose-500';
+        elements.gpsStatusText.textContent = 'GPS check failed';
+        showFeedback('error', 'Location Check Failed', err.message || 'Unable to verify GPS location.');
+      } finally {
+        elements.gpsLoginBtn.disabled = false;
+        elements.gpsBtnText.textContent = 'Verify Device & Check 20 km GPS';
+      }
+    }
+
+    function applySimulatedPreset(presetKey) {
+      const preset = TEST_PRESETS[presetKey];
+      if (!preset) return;
+      state.lastSimulatedCoords = { lat: preset.lat, lng: preset.lng };
+      elements.customLatInput.value = preset.lat;
+      elements.customLngInput.value = preset.lng;
+      const dist = calculateHaversineKm(preset.lat, preset.lng, KATUNAYAKE_AIRPORT.lat, KATUNAYAKE_AIRPORT.lng);
+      elements.distanceReadout.textContent = 'Dist: ' + dist.toFixed(2) + ' km';
+      elements.gpsStatusDot.className = dist <= KATUNAYAKE_AIRPORT.radiusKm
+        ? 'inline-block w-2.5 h-2.5 rounded-full bg-emerald-400'
+        : 'inline-block w-2.5 h-2.5 rounded-full bg-rose-500';
+      elements.gpsStatusText.textContent = `${preset.label} (${dist.toFixed(2)} km)`;
+      showFeedback('warn', 'Simulated Location Set', `${preset.label} — ${dist.toFixed(2)} km from BIA.`);
+    }
+
+    function bindEvents() {
+      elements.dismissFeedbackBtn.addEventListener('click', () => {
+        elements.feedbackBanner.classList.add('hidden');
+      });
+
+      elements.repModeToggle.addEventListener('click', () => {
+        state.repModeActive = !state.repModeActive;
+        try { localStorage.setItem(REP_MODE_KEY, String(state.repModeActive)); } catch (err) {}
+        updateHeaderStatus();
+      });
+
+      elements.loginForm.addEventListener('submit', handleTurnLogin);
+
+      elements.toggleSimBtn.addEventListener('click', () => {
+        const isHidden = elements.simPanel.classList.toggle('hidden');
+        elements.toggleSimBtn.setAttribute('aria-expanded', String(!isHidden));
+        elements.simChevron.textContent = isHidden ? '▼' : '▲';
+      });
+
+      elements.simInsideBtn.addEventListener('click', () => applySimulatedPreset('inside'));
+      elements.simOutsideBtn.addEventListener('click', () => applySimulatedPreset('outside'));
+
+      elements.simCustomBtn.addEventListener('click', () => {
+        const lat = parseFloat(elements.customLatInput.value);
+        const lng = parseFloat(elements.customLngInput.value);
+        if (Number.isNaN(lat) || Number.isNaN(lng)) {
+          showFeedback('error', 'Invalid Coordinates', 'Enter valid numeric latitude and longitude values.');
+          return;
+        }
+        state.lastSimulatedCoords = { lat, lng };
+        const dist = calculateHaversineKm(lat, lng, KATUNAYAKE_AIRPORT.lat, KATUNAYAKE_AIRPORT.lng);
+        elements.distanceReadout.textContent = 'Dist: ' + dist.toFixed(2) + ' km';
+        showFeedback('warn', 'Custom Coordinates Ready', `Distance to BIA: ${dist.toFixed(2)} km.`);
+      });
+
+      elements.completeNextTurnBtn.addEventListener('click', async () => {
+        if (!state.repModeActive || state.queue.length === 0) return;
+        const completed = state.queue.shift();
+        if (state.selectedId === completed.id) {
+          state.selectedId = state.queue[0] ? state.queue[0].id : null;
+        }
+        saveQueueToStorage();
+        await syncQueueToCloud(state.queue, state.nextTurnCounter);
+        renderStack();
+        showFeedback('success', 'Turn Completed', `Turn #${completed.turnNumber} (${completed.driverId}) cleared from the stack.`);
+      });
+
+      elements.removeSelectedBtn.addEventListener('click', async () => {
+        if (!state.repModeActive || !state.selectedId) return;
+        const idx = state.queue.findIndex((item) => item.id === state.selectedId);
+        if (idx === -1) return;
+        const [removed] = state.queue.splice(idx, 1);
+        state.selectedId = state.queue[0] ? state.queue[0].id : null;
+        saveQueueToStorage();
+        await syncQueueToCloud(state.queue, state.nextTurnCounter);
+        renderStack();
+        showFeedback('warn', 'Turn Removed', `Removed Turn #${removed.turnNumber} (${removed.driverId}) from the stack.`);
+      });
+
+      elements.resetDeviceBtn.addEventListener('click', async () => {
+        state.currentPhoneLock = null;
+        saveLocalPhoneLock(null);
+        await syncDeviceLockToCloud(null);
+        updateHeaderStatus();
+        renderStack();
+        showFeedback('success', 'Device Lock Reset', 'This phone is now unlocked and can log in for a new turn.');
+      });
+
+      elements.resetStackBtn.addEventListener('click', () => {
+        if (!state.repModeActive || state.queue.length === 0) return;
+        elements.confirmResetBar.classList.remove('hidden');
+      });
+
+      elements.confirmResetNoBtn.addEventListener('click', () => {
+        elements.confirmResetBar.classList.add('hidden');
+      });
+
+      elements.confirmResetYesBtn.addEventListener('click', async () => {
+        state.queue = [];
+        state.selectedId = null;
+        state.nextTurnCounter = 1;
+        elements.confirmResetBar.classList.add('hidden');
+        saveQueueToStorage();
+        await syncQueueToCloud(state.queue, state.nextTurnCounter);
+        renderStack();
+        showFeedback('warn', 'Turn Stack Cleared', 'All turns removed and next turn counter reset to #1.');
+      });
+
+      elements.turnBox3D.addEventListener('pointermove', (e) => {
+        const rect = elements.turnBox3D.getBoundingClientRect();
+        const x = (e.clientX - rect.left) / rect.width - 0.5;
+        const y = (e.clientY - rect.top) / rect.height - 0.5;
+        elements.turnBox3D.style.transform = `rotateY(${x * 8}deg) rotateX(${-y * 8}deg)`;
+      });
+
+      elements.turnBox3D.addEventListener('pointerleave', () => {
+        elements.turnBox3D.style.transform = 'rotateY(0deg) rotateX(0deg)';
+      });
+    }
+
+    function attachCloudListeners() {
+      if (!queueRef) return;
+      queueRef.on('value', (snap) => {
+        const val = snap.val();
+        if (!val || !Array.isArray(val.items)) return;
+        state.queue = val.items;
+        if (typeof val.nextTurnCounter === 'number' && val.nextTurnCounter >= 1) {
+          state.nextTurnCounter = val.nextTurnCounter;
+        }
+        saveQueueToStorage();
+        renderStack();
+      });
+    }
+
+    loadInitialState();
+    bindEvents();
+    renderStack();
+    attachCloudListeners();
+  </script>
