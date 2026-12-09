@@ -106,7 +106,7 @@
               Katunayake Turn Queue
             </h1>
             <p class="text-xs text-slate-400">
-              Center: 7.1808° N, 79.8841° E • Geofence: 20.00 km or less
+              Center: 7.1808° N, 79.8841° E • Geofence: ≤ 20.00 km
             </p>
           </div>
         </div>
@@ -125,13 +125,16 @@
         </button>
       </div>
 
-      <!-- Live Telemetry & Device UUID Readout -->
+      <!-- Live Telemetry & Device Lock Readout -->
       <div id="telemetryBar" class="mt-4 pt-3.5 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
         <div class="flex items-center gap-2">
           <span id="gpsStatusDot" class="inline-block w-2.5 h-2.5 rounded-full bg-slate-500"></span>
           <span id="gpsStatusText">Ready for GPS login check</span>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <span id="phoneLockBadge" class="font-mono text-[11px] text-slate-300 bg-slate-800/80 px-2 py-1 rounded-xl border border-slate-700/70">
+            Lock: Unlocked
+          </span>
           <span id="deviceIdBadge" class="font-mono text-[11px] text-slate-400 bg-slate-800/80 px-2 py-1 rounded-xl border border-slate-700/70">
             Dev: --
           </span>
@@ -168,11 +171,11 @@
             Driver / Turn Login
           </h2>
           <p class="text-xs text-slate-400">
-            Locks Turn/Driver ID to this phone's UUID &amp; joins queue if inside 20 km.
+            1 phone = 1 Turn ID until Reset Device Lock is pressed.
           </p>
         </div>
         <span class="text-[11px] font-semibold uppercase tracking-wide px-2.5 py-1 rounded-xl bg-slate-800 text-slate-300 border border-slate-700">
-          Device Locked
+          1:1 Device Lock
         </span>
       </div>
 
@@ -353,7 +356,7 @@
             <span>Rep Turn &amp; Device Controls</span>
           </h2>
           <p id="repStatusHint" class="text-xs text-slate-400 mt-0.5">
-            Select a stack item or type a Turn/Driver ID above to reset its phone binding.
+            Select a stack item, type a Turn ID, or unlock this phone's active lock.
           </p>
         </div>
         <span id="selectedIndicator" class="text-xs font-mono px-2.5 py-1 rounded-xl bg-slate-800 text-slate-300 border border-slate-700">
@@ -452,8 +455,8 @@
     const db = firebase.database();
     const queueRef = db.ref('turnSystem/queue');
     const devicesRef = db.ref('turnSystem/devices');
+    const deviceLocksRef = db.ref('turnSystem/deviceLocks');
 
-    // Option 1: Generate & persist a unique UUID for this browser/device
     function getOrCreateDeviceUuid() {
       try {
         let uuid = localStorage.getItem(DEVICE_UUID_KEY);
@@ -471,7 +474,6 @@
 
     const DEVICE_UUID = getOrCreateDeviceUuid();
 
-    // Normalize Turn/Driver ID so "turn-12" and "TURN-12" map to the same lock record
     function normalizeTurnKey(rawId) {
       return String(rawId || '')
         .trim()
@@ -484,7 +486,8 @@
       nextTurnCounter: 1,
       selectedId: null,
       repModeActive: false,
-      lastSimulatedCoords: null
+      lastSimulatedCoords: null,
+      currentPhoneLock: null
     };
 
     const elements = {
@@ -494,6 +497,7 @@
       selectedIndicator: document.getElementById('selectedIndicator'),
       gpsStatusDot: document.getElementById('gpsStatusDot'),
       gpsStatusText: document.getElementById('gpsStatusText'),
+      phoneLockBadge: document.getElementById('phoneLockBadge'),
       deviceIdBadge: document.getElementById('deviceIdBadge'),
       distanceReadout: document.getElementById('distanceReadout'),
       feedbackBanner: document.getElementById('feedbackBanner'),
@@ -580,7 +584,7 @@
       }
     }
 
-    // Live updates from Firebase Realtime Database across open devices
+    // Real-time listener for the turn queue
     queueRef.on('value', (snapshot) => {
       const val = snapshot.val();
       if (!val) return;
@@ -593,6 +597,21 @@
         state.nextTurnCounter = Math.max(state.nextTurnCounter, val.nextTurnCounter);
       }
       saveQueueToStorage();
+      renderTurnStack();
+    });
+
+    // Real-time listener for THIS phone's lock status
+    deviceLocksRef.child(DEVICE_UUID).on('value', (snapshot) => {
+      state.currentPhoneLock = snapshot.val();
+      if (state.currentPhoneLock && state.currentPhoneLock.turnId) {
+        elements.phoneLockBadge.textContent = `Lock: ${state.currentPhoneLock.turnId}`;
+        elements.phoneLockBadge.className =
+          'font-mono text-[11px] font-bold text-amber-200 bg-amber-500/15 px-2 py-1 rounded-xl border border-amber-400/40';
+      } else {
+        elements.phoneLockBadge.textContent = 'Lock: Unlocked';
+        elements.phoneLockBadge.className =
+          'font-mono text-[11px] text-slate-300 bg-slate-800/80 px-2 py-1 rounded-xl border border-slate-700/70';
+      }
       renderTurnStack();
     });
 
@@ -652,12 +671,27 @@
         .replace(/'/g, '&#039;');
     }
 
-    // Option 2: Atomically bind Turn/Driver ID to this phone's UUID or block if another phone owns it
+    // Two-way device lock:
+    // 1. Blocks this phone if it is already locked to a DIFFERENT Turn ID.
+    // 2. Blocks this Turn ID if it is already locked to a DIFFERENT phone.
     async function verifyAndBindDevice(turnIdInput) {
       const turnKey = normalizeTurnKey(turnIdInput);
       const recordRef = devicesRef.child(turnKey);
+      const phoneLockRef = deviceLocksRef.child(DEVICE_UUID);
       const sessionToken = 'tok-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
 
+      // Step 1: Check if THIS phone is already locked to another Turn/Driver ID
+      const phoneSnap = await phoneLockRef.get();
+      const existingPhoneLock = phoneSnap.val();
+      if (existingPhoneLock && existingPhoneLock.turnKey && existingPhoneLock.turnKey !== turnKey) {
+        return {
+          allowed: false,
+          reason: 'phone_locked_to_other_turn',
+          lockedTurnId: existingPhoneLock.turnId || existingPhoneLock.turnKey
+        };
+      }
+
+      // Step 2: Check/bind Turn/Driver ID to THIS phone's UUID
       const txResult = await recordRef.transaction((current) => {
         if (!current || !current.deviceUuid) {
           return {
@@ -675,8 +709,7 @@
             lastSeenAt: Date.now()
           };
         }
-        // Locked to a different phone's UUID — abort transaction
-        return;
+        return; // Locked to a different phone
       });
 
       if (!txResult.committed) {
@@ -684,18 +717,43 @@
         const existing = snap.val() || {};
         return {
           allowed: false,
+          reason: 'turn_locked_to_other_phone',
           lockedTo: existing.deviceUuid || 'another phone'
         };
       }
 
+      // Step 3: Save reverse lock on this phone so it cannot enter another Turn ID until reset
+      await phoneLockRef.set({
+        turnKey,
+        turnId: turnIdInput.trim(),
+        deviceUuid: DEVICE_UUID,
+        lockedAt: existingPhoneLock ? existingPhoneLock.lockedAt : Date.now(),
+        lastSeenAt: Date.now()
+      });
+
       return { allowed: true, turnKey, sessionToken };
     }
 
-    // Option 3: Reset/clear device lock for a Turn/Driver ID
+    // Clears both directions of the lock so the phone and Turn ID can be reused
     async function resetDeviceLock(turnIdInput) {
       const turnKey = normalizeTurnKey(turnIdInput);
       if (!turnKey) return false;
+
+      const snap = await devicesRef.child(turnKey).get();
+      const record = snap.val();
+
       await devicesRef.child(turnKey).remove();
+
+      if (record && record.deviceUuid) {
+        await deviceLocksRef.child(record.deviceUuid).remove();
+      }
+
+      const currentPhoneSnap = await deviceLocksRef.child(DEVICE_UUID).get();
+      const currentPhoneLock = currentPhoneSnap.val();
+      if (currentPhoneLock && currentPhoneLock.turnKey === turnKey) {
+        await deviceLocksRef.child(DEVICE_UUID).remove();
+      }
+
       return true;
     }
 
@@ -708,7 +766,9 @@
       }
 
       const selectedItem = state.queue.find((item) => item.id === state.selectedId);
-      const targetIdForReset = selectedItem ? selectedItem.driverName : elements.driverInput.value.trim();
+      const targetIdForReset = selectedItem
+        ? selectedItem.driverName
+        : (elements.driverInput.value.trim() || (state.currentPhoneLock && state.currentPhoneLock.turnId) || '');
 
       elements.selectedIndicator.textContent = selectedItem
         ? `Selected: #${selectedItem.turnNumber} (${selectedItem.driverName})`
@@ -871,15 +931,23 @@
       updateTelemetry('Verifying device lock & GPS...', null, false);
 
       try {
-        // Option 2: Check device UUID binding first
         const deviceCheck = await verifyAndBindDevice(driverName);
         if (!deviceCheck.allowed) {
-          updateTelemetry('Blocked: Turn locked to another phone', null, false);
-          showFeedback(
-            'error',
-            'Blocked — Another Phone Registered',
-            `"${driverName}" is already locked to another device (${deviceCheck.lockedTo.slice(0, 8)}...). Ask a Rep to reset the device lock if you switched phones.`
-          );
+          if (deviceCheck.reason === 'phone_locked_to_other_turn') {
+            updateTelemetry('Blocked: Phone locked to another Turn ID', null, false);
+            showFeedback(
+              'error',
+              'Blocked — Phone Locked to Another Turn',
+              `This phone is already locked to "${deviceCheck.lockedTurnId}". You cannot enter "${driverName}" until a Rep clicks Reset Device Lock.`
+            );
+          } else {
+            updateTelemetry('Blocked: Turn locked to another phone', null, false);
+            showFeedback(
+              'error',
+              'Blocked — Another Phone Registered',
+              `"${driverName}" is already locked to another device (${deviceCheck.lockedTo.slice(0, 8)}...). Ask a Rep to reset the device lock if you switched phones.`
+            );
+          }
           return;
         }
 
@@ -900,7 +968,7 @@
           showFeedback(
             'error',
             'Outside 20 km Geofence',
-            `Your distance from Katunayake Airport is ${distanceKm.toFixed(2)} km (limit: 20.00 km or less). You cannot join the turn queue from outside the zone.`
+            `Your distance from Katunayake Airport is ${distanceKm.toFixed(2)} km (limit: 20.00 km). You cannot join the turn queue from outside the zone.`
           );
           return;
         }
@@ -974,15 +1042,16 @@
       showFeedback('info', `Turn #${completed.turnNumber} Completed`, `Dispatched ${completed.driverName}. Next in line is now at the front.`);
     });
 
-    // Option 3: Reset Device Lock button
     elements.resetDeviceBtn.addEventListener('click', async () => {
       const selectedItem = state.queue.find((item) => item.id === state.selectedId);
-      const targetId = selectedItem ? selectedItem.driverName : elements.driverInput.value.trim();
+      const targetId = selectedItem
+        ? selectedItem.driverName
+        : (elements.driverInput.value.trim() || (state.currentPhoneLock && state.currentPhoneLock.turnId) || '');
       if (!targetId) return;
 
       try {
         await resetDeviceLock(targetId);
-        showFeedback('success', 'Device Lock Reset', `Cleared bound phone UUID for "${targetId}". It can now register on a new phone.`);
+        showFeedback('success', 'Device Lock Reset', `Cleared phone and Turn ID lock for "${targetId}". Another Turn ID or new phone can now be used.`);
       } catch (err) {
         showFeedback('error', 'Reset Failed', err.message || 'Could not clear device lock.');
       }
@@ -1030,44 +1099,3 @@
       elements.simPanel.classList.toggle('hidden');
       elements.toggleSimBtn.setAttribute('aria-expanded', String(isHidden));
       elements.simChevron.textContent = isHidden ? '▲' : '▼';
-    });
-
-    elements.simInsideBtn.addEventListener('click', () => {
-      applySimulatedCoords(TEST_PRESETS.inside.lat, TEST_PRESETS.inside.lng, TEST_PRESETS.inside.label);
-    });
-
-    elements.simOutsideBtn.addEventListener('click', () => {
-      applySimulatedCoords(TEST_PRESETS.outside.lat, TEST_PRESETS.outside.lng, TEST_PRESETS.outside.label);
-    });
-
-    elements.simCustomBtn.addEventListener('click', () => {
-      const lat = parseFloat(elements.customLatInput.value);
-      const lng = parseFloat(elements.customLngInput.value);
-      if (Number.isNaN(lat) || Number.isNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
-        showFeedback('error', 'Invalid Coordinates', 'Enter valid latitude (-90 to 90) and longitude (-180 to 180) values.');
-        return;
-      }
-      applySimulatedCoords(lat, lng, `Custom (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
-    });
-
-    // 3D tilt effect on pointer move
-    elements.turnBox3D.addEventListener('pointermove', (e) => {
-      const rect = elements.turnBox3D.getBoundingClientRect();
-      const x = (e.clientX - rect.left) / rect.width - 0.5;
-      const y = (e.clientY - rect.top) / rect.height - 0.5;
-      const rotateY = x * 8;
-      const rotateX = -y * 8;
-      elements.turnBox3D.style.transform = `rotateX(${rotateX.toFixed(2)}deg) rotateY(${rotateY.toFixed(2)}deg)`;
-    });
-
-    elements.turnBox3D.addEventListener('pointerleave', () => {
-      elements.turnBox3D.style.transform = 'rotateX(0deg) rotateY(0deg)';
-    });
-
-    // Init
-    elements.deviceIdBadge.textContent = `Dev: ${DEVICE_UUID.slice(0, 8)}...`;
-    loadInitialState();
-    renderTurnStack();
-  </script>
-</body>
-</html>
