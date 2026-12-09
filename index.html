@@ -436,6 +436,7 @@
     const REP_MODE_KEY = 'katunayake_rep_mode_v1';
     const DEVICE_UUID_KEY = 'katunayake_device_uuid_v1';
 
+    // Firebase Realtime Database initialization
     const firebaseConfig = {
       apiKey: 'AIzaSyCWiz9QgkKMzvoxUuOHGE6xOzRh4rs8ffU',
       authDomain: 'turn-sys-queue.firebaseapp.com',
@@ -452,6 +453,7 @@
     const queueRef = db.ref('turnSystem/queue');
     const devicesRef = db.ref('turnSystem/devices');
 
+    // Option 1: Generate & persist a unique UUID for this browser/device
     function getOrCreateDeviceUuid() {
       try {
         let uuid = localStorage.getItem(DEVICE_UUID_KEY);
@@ -469,40 +471,12 @@
 
     const DEVICE_UUID = getOrCreateDeviceUuid();
 
+    // Normalize Turn/Driver ID so "turn-12" and "TURN-12" map to the same lock record
     function normalizeTurnKey(rawId) {
       return String(rawId || '')
         .trim()
         .toUpperCase()
         .replace(/[^A-Z0-9_-]/g, '_');
-    }
-
-    // Prevent duplicate Turn No / Driver ID in the active queue
-    function findDuplicateInQueue(rawId, queueItems = state.queue) {
-      const normalizedTarget = normalizeTurnKey(rawId);
-      if (!normalizedTarget) return null;
-
-      return (queueItems || []).find((item) => {
-        const existingKey = normalizeTurnKey(item.driverName || item.turnNo || '');
-        const existingTurnNo = normalizeTurnKey(item.turnNo || '');
-        return existingKey === normalizedTarget || existingTurnNo === normalizedTarget;
-      }) || null;
-    }
-
-    // Ensure assigned sequential turn number never collides with an existing turnNo
-    function getUniqueNextTurnNumber(queueItems = state.queue, counter = state.nextTurnCounter) {
-      const usedTurnNos = new Set(
-        (queueItems || []).map((item) => normalizeTurnKey(item.turnNo))
-      );
-
-      let candidateNum = Math.max(1, Number(counter) || 1);
-      while (usedTurnNos.has(normalizeTurnKey(candidateNum))) {
-        candidateNum += 1;
-      }
-
-      return {
-        turnNo: candidateNum,
-        nextCounterAfter: candidateNum + 1
-      };
     }
 
     let state = {
@@ -606,6 +580,7 @@
       }
     }
 
+    // Live updates from Firebase Realtime Database across open devices
     queueRef.on('value', (snapshot) => {
       const val = snapshot.val();
       if (!val) return;
@@ -677,6 +652,7 @@
         .replace(/'/g, '&#039;');
     }
 
+    // Option 2: Atomically bind Turn/Driver ID to this phone's UUID or block if another phone owns it
     async function verifyAndBindDevice(turnIdInput) {
       const turnKey = normalizeTurnKey(turnIdInput);
       const recordRef = devicesRef.child(turnKey);
@@ -699,6 +675,7 @@
             lastSeenAt: Date.now()
           };
         }
+        // Locked to a different phone's UUID — abort transaction
         return;
       });
 
@@ -714,6 +691,7 @@
       return { allowed: true, turnKey, sessionToken };
     }
 
+    // Option 3: Reset/clear device lock for a Turn/Driver ID
     async function resetDeviceLock(turnIdInput) {
       const turnKey = normalizeTurnKey(turnIdInput);
       if (!turnKey) return false;
@@ -733,16 +711,28 @@
       const targetIdForReset = selectedItem ? selectedItem.driverName : elements.driverInput.value.trim();
 
       elements.selectedIndicator.textContent = selectedItem
-        ? `Selected: #${selectedItem.turnNo} (${selectedItem.driverName})`
+        ? `Selected: #${selectedItem.turnNumber} (${selectedItem.driverName})`
         : 'Selected: None';
 
-      elements.completeNextTurnBtn.disabled = !state.repModeActive || count === 0;
-      elements.removeSelectedBtn.disabled = !state.repModeActive || !selectedItem;
-      elements.resetStackBtn.disabled = !state.repModeActive || count === 0;
-      elements.resetDeviceBtn.disabled = !state.repModeActive || !targetIdForReset;
+      elements.completeNextTurnBtn.disabled = count === 0;
+      elements.removeSelectedBtn.disabled = !selectedItem;
+      elements.resetStackBtn.disabled = count === 0;
+      elements.resetDeviceBtn.disabled = !targetIdForReset;
 
-      if (!state.repModeActive) {
+      if (count === 0) {
         elements.confirmResetBar.classList.add('hidden');
+      }
+
+      if (state.repModeActive) {
+        elements.repModeToggle.setAttribute('aria-pressed', 'true');
+        elements.repModeToggle.className =
+          'shrink-0 rounded-2xl px-3.5 py-2 text-xs font-bold border transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer bg-amber-400/20 text-amber-200 border-amber-400/60 shadow-md shadow-amber-500/15';
+        elements.repModeLabel.textContent = 'Rep: ON';
+      } else {
+        elements.repModeToggle.setAttribute('aria-pressed', 'false');
+        elements.repModeToggle.className =
+          'shrink-0 rounded-2xl px-3.5 py-2 text-xs font-bold border transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer bg-slate-800/90 text-slate-200 border-slate-700 hover:border-amber-400/50 hover:text-amber-300';
+        elements.repModeLabel.textContent = 'Rep: OFF';
       }
 
       if (count === 0) {
@@ -753,47 +743,36 @@
 
       elements.emptyStackState.classList.add('hidden');
 
-      elements.turnStackList.innerHTML = state.queue.map((item, index) => {
-        const isNext = index === 0;
+      elements.turnStackList.innerHTML = state.queue.map((item, idx) => {
+        const isNext = idx === 0;
         const isSelected = item.id === state.selectedId;
-        const depthOffset = Math.min(index * 2, 12);
-        const shortDev = item.deviceUuid ? item.deviceUuid.slice(0, 8) : 'N/A';
+        const distStr = typeof item.distanceKm === 'number' ? `${item.distanceKm.toFixed(2)} km` : '-- km';
+        const shortDev = item.deviceUuid ? item.deviceUuid.slice(0, 8) : 'n/a';
 
         if (isNext) {
           return `
             <div
-              data-turn-id="${escapeHtml(item.id)}"
+              data-id="${escapeHtml(item.id)}"
               role="button"
               tabindex="0"
-              class="stack-item-3d next-turn-3d next-turn-pulse rounded-2xl bg-gradient-to-r from-emerald-500/25 via-teal-500/20 to-emerald-900/30 border-2 ${isSelected ? 'border-amber-300 ring-2 ring-amber-400/40' : 'border-emerald-400/70'} p-4 cursor-pointer select-none"
+              class="stack-card next-turn-3d rounded-2xl p-4 bg-gradient-to-r from-emerald-950/90 via-teal-950/85 to-slate-900 border-2 ${isSelected ? 'border-amber-300 ring-2 ring-amber-400/40' : 'border-emerald-400/70'} cursor-pointer transition"
             >
-              <div class="flex items-center justify-between gap-3">
-                <div class="flex items-center gap-3.5 min-w-0">
-                  <div class="w-12 h-12 rounded-2xl bg-emerald-400 text-slate-950 font-black text-lg flex items-center justify-center shrink-0 shadow-md">
-                    #${escapeHtml(item.turnNo)}
-                  </div>
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-3 min-w-0">
+                  <span class="next-turn-pulse shrink-0 w-11 h-11 rounded-xl bg-emerald-400 text-slate-950 font-black text-lg flex items-center justify-center">
+                    #${escapeHtml(item.turnNumber)}
+                  </span>
                   <div class="min-w-0">
                     <div class="flex items-center gap-2 flex-wrap">
-                      <span class="text-[11px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-400 text-slate-950">
+                      <span class="text-[11px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-200 border border-emerald-400/40">
                         Next Turn
                       </span>
-                      <span class="text-[11px] font-mono text-emerald-200/90">
-                        ${Number(item.distanceKm).toFixed(2)} km from BIA
-                      </span>
+                      <span class="text-[11px] font-mono text-emerald-300/80">${escapeHtml(distStr)} • Dev:${escapeHtml(shortDev)}</span>
                     </div>
-                    <p class="text-base font-extrabold text-white truncate mt-1">
-                      ${escapeHtml(item.driverName)}
-                    </p>
-                    <p class="text-[11px] text-emerald-200/75 font-mono truncate">
-                      Joined ${escapeHtml(item.joinedAtLabel)} • Dev ${escapeHtml(shortDev)}
-                    </p>
+                    <p class="text-base font-extrabold text-white truncate mt-1">${escapeHtml(item.driverName)}</p>
                   </div>
                 </div>
-                <div class="text-right shrink-0">
-                  <span class="inline-block text-xs font-bold text-emerald-300 bg-emerald-950/70 border border-emerald-400/30 px-2.5 py-1 rounded-xl">
-                    #1 Queue
-                  </span>
-                </div>
+                <span class="text-xs font-mono text-emerald-200/80 shrink-0">${escapeHtml(item.timeLabel || '')}</span>
               </div>
             </div>
           `;
@@ -801,337 +780,228 @@
 
         return `
           <div
-            data-turn-id="${escapeHtml(item.id)}"
+            data-id="${escapeHtml(item.id)}"
             role="button"
             tabindex="0"
-            class="stack-item-3d rounded-2xl bg-slate-800/75 hover:bg-slate-800 border ${isSelected ? 'border-amber-400 ring-2 ring-amber-400/30' : 'border-slate-700/80'} p-3.5 cursor-pointer select-none"
-            style="margin-left: ${depthOffset}px;"
+            class="stack-card stack-item-3d rounded-2xl p-3.5 bg-slate-800/85 hover:bg-slate-800 border ${isSelected ? 'border-amber-400 ring-2 ring-amber-400/30' : 'border-slate-700/80'} cursor-pointer transition"
           >
-            <div class="flex items-center justify-between gap-3">
+            <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-3 min-w-0">
-                <div class="w-10 h-10 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 font-extrabold text-sm flex items-center justify-center shrink-0">
-                  #${escapeHtml(item.turnNo)}
-                </div>
+                <span class="shrink-0 w-9 h-9 rounded-xl bg-slate-900 border border-slate-600/80 text-slate-200 font-extrabold text-sm flex items-center justify-center">
+                  #${escapeHtml(item.turnNumber)}
+                </span>
                 <div class="min-w-0">
-                  <p class="text-sm font-bold text-white truncate">
-                    ${escapeHtml(item.driverName)}
-                  </p>
-                  <p class="text-[11px] text-slate-400 font-mono truncate">
-                    Pos ${index + 1} • ${Number(item.distanceKm).toFixed(2)} km • ${escapeHtml(item.joinedAtLabel)} • Dev ${escapeHtml(shortDev)}
-                  </p>
+                  <p class="text-sm font-bold text-slate-100 truncate">${escapeHtml(item.driverName)}</p>
+                  <p class="text-[11px] font-mono text-slate-400">${escapeHtml(distStr)} • Dev:${escapeHtml(shortDev)}</p>
                 </div>
               </div>
-              <span class="text-[11px] font-semibold text-slate-400 bg-slate-900/90 px-2.5 py-1 rounded-lg border border-slate-700/70 shrink-0">
-                ${isSelected ? 'Selected' : 'Waiting'}
-              </span>
+              <span class="text-xs font-mono text-slate-400 shrink-0">${escapeHtml(item.timeLabel || '')}</span>
             </div>
           </div>
         `;
       }).join('');
 
-      elements.turnStackList.querySelectorAll('[data-turn-id]').forEach((card) => {
-        const id = card.getAttribute('data-turn-id');
-        const selectHandler = () => {
+      document.querySelectorAll('.stack-card').forEach((card) => {
+        const id = card.getAttribute('data-id');
+        card.addEventListener('click', () => {
           state.selectedId = state.selectedId === id ? null : id;
           renderTurnStack();
-        };
-        card.addEventListener('click', selectHandler);
+        });
         card.addEventListener('keydown', (e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            selectHandler();
+            state.selectedId = state.selectedId === id ? null : id;
+            renderTurnStack();
           }
         });
       });
     }
 
-    function renderRepModeUI() {
-      try {
-        localStorage.setItem(REP_MODE_KEY, String(state.repModeActive));
-      } catch (err) {}
-
-      elements.repModeToggle.setAttribute('aria-pressed', String(state.repModeActive));
-
-      if (state.repModeActive) {
-        elements.repModeLabel.textContent = 'Rep: ON';
-        elements.repModeToggle.className = 'shrink-0 rounded-2xl px-3.5 py-2 text-xs font-bold border transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer bg-amber-500/20 text-amber-300 border-amber-400/60 shadow-md shadow-amber-500/10';
-        elements.repStatusHint.textContent = 'Rep mode active: manage queue turns or reset a Turn/Driver ID phone lock.';
-        elements.repStatusHint.className = 'text-xs text-amber-200/80 mt-0.5';
-      } else {
-        elements.repModeLabel.textContent = 'Rep: OFF';
-        elements.repModeToggle.className = 'shrink-0 rounded-2xl px-3.5 py-2 text-xs font-bold border transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer bg-slate-800/90 text-slate-200 border-slate-700 hover:border-amber-400/50 hover:text-amber-300';
-        elements.repStatusHint.textContent = 'Enable Rep mode above to use queue & device lock controls.';
-        elements.repStatusHint.className = 'text-xs text-slate-400 mt-0.5';
-      }
-
-      renderTurnStack();
-    }
-
-    function setLoginLoading(isLoading) {
-      elements.gpsLoginBtn.disabled = isLoading;
-      elements.gpsBtnText.textContent = isLoading
-        ? 'Checking Device & 20 km GPS...'
-        : 'Verify Device & Check 20 km GPS';
-    }
-
-    function getCurrentPositionPromise() {
+    function getCurrentPosition(useSimIfAvailable = false) {
       return new Promise((resolve, reject) => {
-        if (!('geolocation' in navigator)) {
-          reject(new Error('Geolocation is not supported on this device/browser.'));
+        if (useSimIfAvailable && state.lastSimulatedCoords) {
+          resolve({
+            lat: state.lastSimulatedCoords.lat,
+            lng: state.lastSimulatedCoords.lng,
+            source: state.lastSimulatedCoords.label || 'Simulated GPS'
+          });
           return;
         }
+
+        if (!navigator.geolocation) {
+          reject(new Error('Geolocation is not supported by this browser. Use the Test Location Simulator below.'));
+          return;
+        }
+
         navigator.geolocation.getCurrentPosition(
-          (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, source: 'GPS' }),
+          (pos) => {
+            resolve({
+              lat: pos.coords.latitude,
+              lng: pos.coords.longitude,
+              source: 'Live GPS'
+            });
+          },
           (err) => {
-            if (err.code === 1) reject(new Error('Location permission denied. Please allow GPS access or use the simulator.'));
-            else if (err.code === 2) reject(new Error('Unable to determine your GPS position. Try again or use the simulator.'));
-            else if (err.code === 3) reject(new Error('GPS request timed out. Try again or use the simulator.'));
-            else reject(new Error('Failed to read GPS location.'));
+            let msg = 'Unable to read GPS location.';
+            if (err.code === err.PERMISSION_DENIED) {
+              msg = 'Location permission denied. Allow GPS access or use the Test Location Simulator.';
+            } else if (err.code === err.TIMEOUT) {
+              msg = 'GPS request timed out. Move to an open area or use the Test Location Simulator.';
+            }
+            reject(new Error(msg));
           },
           { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
         );
       });
     }
 
-    async function handleLoginWithCoords(driverName, coords) {
-      const distanceKm = calculateHaversineKm(
-        coords.lat,
-        coords.lng,
-        KATUNAYAKE_AIRPORT.lat,
-        KATUNAYAKE_AIRPORT.lng
-      );
-      const withinRange = distanceKm <= KATUNAYAKE_AIRPORT.radiusKm;
-
-      updateTelemetry(
-        `${coords.source} check: ${withinRange ? 'Inside' : 'Outside'} 20 km geofence`,
-        distanceKm,
-        withinRange
-      );
-
-      if (!withinRange) {
-        showFeedback(
-          'error',
-          'Outside 20 km Geofence — Login Denied',
-          `You are ${distanceKm.toFixed(2)} km away from Katunayake Airport (BIA). You must be within ${KATUNAYAKE_AIRPORT.radiusKm.toFixed(0)} km to join the turn stack.`
-        );
-        return;
-      }
-
-      // Block duplicate Turn No / Driver ID already in the active turn stack
-      const duplicateEntry = findDuplicateInQueue(driverName, state.queue);
-      if (duplicateEntry) {
-        showFeedback(
-          'error',
-          'Duplicate Turn No Blocked',
-          `"${driverName}" is already active in the turn stack as Turn #${duplicateEntry.turnNo}. Duplicate turn numbers are not allowed.`
-        );
-        return;
-      }
-
-      // Verify and lock Turn/Driver ID to this phone's UUID
-      const lockCheck = await verifyAndBindDevice(driverName);
-      if (!lockCheck.allowed) {
-        const shortOwner = String(lockCheck.lockedTo).slice(0, 8);
-        showFeedback(
-          'error',
-          'Turn/Driver ID Locked to Another Phone',
-          `"${driverName}" is already bound to device ${shortOwner}…. Ask a Rep to reset its device lock if switching phones.`
-        );
-        return;
-      }
-
-      // Re-check for duplicates after async device check and assign a unique turn number
-      if (findDuplicateInQueue(driverName, state.queue)) {
-        showFeedback(
-          'error',
-          'Duplicate Turn No Blocked',
-          `"${driverName}" was just added to the turn stack. Duplicate turn numbers are not allowed.`
-        );
-        return;
-      }
-
-      const { turnNo, nextCounterAfter } = getUniqueNextTurnNumber(state.queue, state.nextTurnCounter);
-
-      const newEntry = {
-        id: 'turn-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
-        turnNo,
-        driverName,
-        turnKey: lockCheck.turnKey,
-        deviceUuid: DEVICE_UUID,
-        distanceKm: Number(distanceKm.toFixed(2)),
-        joinedAt: Date.now(),
-        joinedAtLabel: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        source: coords.source
-      };
-
-      state.queue.push(newEntry);
-      state.nextTurnCounter = nextCounterAfter;
-
-      saveQueueToStorage();
-      await syncQueueToCloud(state.queue, state.nextTurnCounter);
-      renderTurnStack();
-
-      showFeedback(
-        'success',
-        `Turn #${turnNo} Assigned & Device Locked`,
-        `"${driverName}" is ${distanceKm.toFixed(2)} km from BIA (within 20 km) and locked to device ${DEVICE_UUID.slice(0, 8)}….`
-      );
-    }
-
-    elements.loginForm.addEventListener('submit', async (e) => {
+    async function handleLoginSubmit(e) {
       e.preventDefault();
       hideFeedback();
 
       const driverName = elements.driverInput.value.trim();
       if (!driverName) {
-        showFeedback('error', 'Turn / Driver ID Required', 'Please enter a Turn Number or Driver ID before checking GPS.');
+        showFeedback('error', 'Turn / Driver ID Required', 'Please enter a Turn Number or Driver ID before logging in.');
         elements.driverInput.focus();
         return;
       }
 
-      // Fast pre-check before triggering GPS
-      const existingDup = findDuplicateInQueue(driverName, state.queue);
-      if (existingDup) {
-        showFeedback(
-          'error',
-          'Duplicate Turn No Blocked',
-          `"${driverName}" is already in the turn stack as Turn #${existingDup.turnNo}.`
-        );
-        elements.driverInput.focus();
-        return;
-      }
+      elements.gpsLoginBtn.disabled = true;
+      elements.gpsBtnText.textContent = 'Checking Device & GPS...';
+      updateTelemetry('Verifying device lock & GPS...', null, false);
 
-      setLoginLoading(true);
       try {
-        let coords;
-        if (elements.forceSimCheckbox.checked && state.lastSimulatedCoords) {
-          coords = { ...state.lastSimulatedCoords, source: 'Simulated' };
-        } else {
-          coords = await getCurrentPositionPromise();
+        // Option 2: Check device UUID binding first
+        const deviceCheck = await verifyAndBindDevice(driverName);
+        if (!deviceCheck.allowed) {
+          updateTelemetry('Blocked: Turn locked to another phone', null, false);
+          showFeedback(
+            'error',
+            'Blocked — Another Phone Registered',
+            `"${driverName}" is already locked to another device (${deviceCheck.lockedTo.slice(0, 8)}...). Ask a Rep to reset the device lock if you switched phones.`
+          );
+          return;
         }
-        await handleLoginWithCoords(driverName, coords);
+
+        const useSim = elements.forceSimCheckbox.checked && Boolean(state.lastSimulatedCoords);
+        const coords = await getCurrentPosition(useSim);
+
+        const distanceKm = calculateHaversineKm(
+          coords.lat,
+          coords.lng,
+          KATUNAYAKE_AIRPORT.lat,
+          KATUNAYAKE_AIRPORT.lng
+        );
+
+        const withinRange = distanceKm <= KATUNAYAKE_AIRPORT.radiusKm;
+        updateTelemetry(`${coords.source} verified`, distanceKm, withinRange);
+
+        if (!withinRange) {
+          showFeedback(
+            'error',
+            'Outside 20 km Geofence',
+            `Your distance from Katunayake Airport is ${distanceKm.toFixed(2)} km (limit: 20.00 km or less). You cannot join the turn queue from outside the zone.`
+          );
+          return;
+        }
+
+        const turnNumber = state.nextTurnCounter;
+        const now = new Date();
+        const timeLabel = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+        const entry = {
+          id: 'turn-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+          turnNumber,
+          driverName,
+          deviceUuid: DEVICE_UUID,
+          sessionToken: deviceCheck.sessionToken,
+          distanceKm: Number(distanceKm.toFixed(2)),
+          lat: coords.lat,
+          lng: coords.lng,
+          timeLabel,
+          createdAt: Date.now()
+        };
+
+        state.queue.push(entry);
+        state.nextTurnCounter += 1;
+        saveQueueToStorage();
+        await syncQueueToCloud(state.queue, state.nextTurnCounter);
+        renderTurnStack();
+
+        elements.driverInput.value = '';
+        showFeedback(
+          'success',
+          `Turn #${turnNumber} Assigned (${distanceKm.toFixed(2)} km)`,
+          `${driverName} is locked to this device and added at position #${state.queue.length} in the Katunayake turn stack.`
+        );
       } catch (err) {
-        updateTelemetry('GPS check failed', null, false);
-        showFeedback('error', 'GPS Verification Failed', err.message || 'Could not verify your location.');
+        updateTelemetry('GPS / Device check failed', null, false);
+        showFeedback('error', 'Login Failed', err.message || 'Could not complete login.');
       } finally {
-        setLoginLoading(false);
-      }
-    });
-
-    elements.toggleSimBtn.addEventListener('click', () => {
-      const isExpanded = elements.toggleSimBtn.getAttribute('aria-expanded') === 'true';
-      elements.toggleSimBtn.setAttribute('aria-expanded', String(!isExpanded));
-      elements.simPanel.classList.toggle('hidden', isExpanded);
-      elements.simChevron.textContent = isExpanded ? '▼' : '▲';
-    });
-
-    async function runSimulatedCheck(presetCoords, labelText) {
-      hideFeedback();
-      const driverName = elements.driverInput.value.trim() || 'TEST-DRIVER';
-      state.lastSimulatedCoords = { lat: presetCoords.lat, lng: presetCoords.lng };
-      elements.customLatInput.value = presetCoords.lat;
-      elements.customLngInput.value = presetCoords.lng;
-
-      setLoginLoading(true);
-      try {
-        await handleLoginWithCoords(driverName, {
-          lat: presetCoords.lat,
-          lng: presetCoords.lng,
-          source: `Sim (${labelText})`
-        });
-      } finally {
-        setLoginLoading(false);
+        elements.gpsLoginBtn.disabled = false;
+        elements.gpsBtnText.textContent = 'Verify Device & Check 20 km GPS';
       }
     }
 
-    elements.simInsideBtn.addEventListener('click', () => {
-      runSimulatedCheck(TEST_PRESETS.inside, 'Negombo');
-    });
+    function applySimulatedCoords(lat, lng, label) {
+      state.lastSimulatedCoords = { lat, lng, label };
+      const dist = calculateHaversineKm(lat, lng, KATUNAYAKE_AIRPORT.lat, KATUNAYAKE_AIRPORT.lng);
+      const inside = dist <= KATUNAYAKE_AIRPORT.radiusKm;
+      updateTelemetry(`${label} (Simulated)`, dist, inside);
+      showFeedback(
+        inside ? 'success' : 'error',
+        inside ? `Simulated Inside 20 km (${dist.toFixed(2)} km)` : `Simulated Outside 20 km (${dist.toFixed(2)} km)`,
+        `${label} is ${dist.toFixed(2)} km from Katunayake Airport.`
+      );
+    }
 
-    elements.simOutsideBtn.addEventListener('click', () => {
-      runSimulatedCheck(TEST_PRESETS.outside, 'Colombo');
-    });
-
-    elements.simCustomBtn.addEventListener('click', () => {
-      const lat = parseFloat(elements.customLatInput.value);
-      const lng = parseFloat(elements.customLngInput.value);
-      if (Number.isNaN(lat) || Number.isNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
-        showFeedback('error', 'Invalid Coordinates', 'Please enter valid latitude (-90 to 90) and longitude (-180 to 180) values.');
-        return;
-      }
-      runSimulatedCheck({ lat, lng }, 'Custom');
-    });
-
+    // Rep Controls
     elements.repModeToggle.addEventListener('click', () => {
       state.repModeActive = !state.repModeActive;
-      renderRepModeUI();
-      showFeedback(
-        'info',
-        state.repModeActive ? 'Rep Mode Enabled' : 'Rep Mode Disabled',
-        state.repModeActive
-          ? 'You can now advance turns, remove turns, reset device locks, or clear the stack.'
-          : 'Rep controls are locked.'
-      );
+      try {
+        localStorage.setItem(REP_MODE_KEY, String(state.repModeActive));
+      } catch (err) {}
+      renderTurnStack();
     });
 
     elements.completeNextTurnBtn.addEventListener('click', async () => {
-      if (!state.repModeActive || state.queue.length === 0) return;
+      if (state.queue.length === 0) return;
       const completed = state.queue.shift();
-      if (state.selectedId === completed.id) {
-        state.selectedId = null;
-      }
+      if (state.selectedId === completed.id) state.selectedId = null;
       saveQueueToStorage();
       await syncQueueToCloud(state.queue, state.nextTurnCounter);
       renderTurnStack();
-      showFeedback(
-        'success',
-        `Turn #${completed.turnNo} Completed`,
-        `Removed "${completed.driverName}" from the front of the stack. ${
-          state.queue.length > 0
-            ? `Next up: Turn #${state.queue[0].turnNo} (${state.queue[0].driverName}).`
-            : 'No drivers remaining in stack.'
-        }`
-      );
+      showFeedback('info', `Turn #${completed.turnNumber} Completed`, `Dispatched ${completed.driverName}. Next in line is now at the front.`);
     });
 
+    // Option 3: Reset Device Lock button
     elements.resetDeviceBtn.addEventListener('click', async () => {
-      if (!state.repModeActive) return;
       const selectedItem = state.queue.find((item) => item.id === state.selectedId);
-      const targetName = selectedItem ? selectedItem.driverName : elements.driverInput.value.trim();
+      const targetId = selectedItem ? selectedItem.driverName : elements.driverInput.value.trim();
+      if (!targetId) return;
 
-      if (!targetName) {
-        showFeedback('error', 'No Turn / Driver ID Selected', 'Select a turn card in the stack or type a Turn/Driver ID first.');
-        return;
+      try {
+        await resetDeviceLock(targetId);
+        showFeedback('success', 'Device Lock Reset', `Cleared bound phone UUID for "${targetId}". It can now register on a new phone.`);
+      } catch (err) {
+        showFeedback('error', 'Reset Failed', err.message || 'Could not clear device lock.');
       }
-
-      await resetDeviceLock(targetName);
-      showFeedback(
-        'success',
-        'Device Lock Reset',
-        `Cleared the phone UUID binding for "${targetName}". It can now be bound to a new phone.`
-      );
-      renderTurnStack();
     });
 
     elements.removeSelectedBtn.addEventListener('click', async () => {
-      if (!state.repModeActive || !state.selectedId) return;
+      if (!state.selectedId) return;
       const idx = state.queue.findIndex((item) => item.id === state.selectedId);
       if (idx === -1) return;
-
       const [removed] = state.queue.splice(idx, 1);
       state.selectedId = null;
       saveQueueToStorage();
       await syncQueueToCloud(state.queue, state.nextTurnCounter);
       renderTurnStack();
-      showFeedback(
-        'info',
-        `Removed Turn #${removed.turnNo}`,
-        `"${removed.driverName}" was removed from the turn stack.`
-      );
+      showFeedback('info', `Turn #${removed.turnNumber} Removed`, `Removed ${removed.driverName} from the turn stack.`);
     });
 
     elements.resetStackBtn.addEventListener('click', () => {
-      if (!state.repModeActive || state.queue.length === 0) return;
+      if (state.queue.length === 0) return;
       elements.confirmResetBar.classList.remove('hidden');
     });
 
@@ -1140,7 +1010,6 @@
     });
 
     elements.confirmResetYesBtn.addEventListener('click', async () => {
-      if (!state.repModeActive) return;
       state.queue = [];
       state.nextTurnCounter = 1;
       state.selectedId = null;
@@ -1148,19 +1017,40 @@
       saveQueueToStorage();
       await syncQueueToCloud(state.queue, state.nextTurnCounter);
       renderTurnStack();
-      showFeedback(
-        'info',
-        'Turn Stack Cleared',
-        'All active turns have been removed and turn numbering reset to #1.'
-      );
+      showFeedback('info', 'Turn Stack Cleared', 'All turns have been cleared and next turn counter reset to #1.');
     });
 
+    // Simulator & UI listeners
     elements.dismissFeedbackBtn.addEventListener('click', hideFeedback);
+    elements.loginForm.addEventListener('submit', handleLoginSubmit);
+    elements.driverInput.addEventListener('input', renderTurnStack);
 
-    elements.driverInput.addEventListener('input', () => {
-      renderTurnStack();
+    elements.toggleSimBtn.addEventListener('click', () => {
+      const isHidden = elements.simPanel.classList.contains('hidden');
+      elements.simPanel.classList.toggle('hidden');
+      elements.toggleSimBtn.setAttribute('aria-expanded', String(isHidden));
+      elements.simChevron.textContent = isHidden ? '▲' : '▼';
     });
 
+    elements.simInsideBtn.addEventListener('click', () => {
+      applySimulatedCoords(TEST_PRESETS.inside.lat, TEST_PRESETS.inside.lng, TEST_PRESETS.inside.label);
+    });
+
+    elements.simOutsideBtn.addEventListener('click', () => {
+      applySimulatedCoords(TEST_PRESETS.outside.lat, TEST_PRESETS.outside.lng, TEST_PRESETS.outside.label);
+    });
+
+    elements.simCustomBtn.addEventListener('click', () => {
+      const lat = parseFloat(elements.customLatInput.value);
+      const lng = parseFloat(elements.customLngInput.value);
+      if (Number.isNaN(lat) || Number.isNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+        showFeedback('error', 'Invalid Coordinates', 'Enter valid latitude (-90 to 90) and longitude (-180 to 180) values.');
+        return;
+      }
+      applySimulatedCoords(lat, lng, `Custom (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
+    });
+
+    // 3D tilt effect on pointer move
     elements.turnBox3D.addEventListener('pointermove', (e) => {
       const rect = elements.turnBox3D.getBoundingClientRect();
       const x = (e.clientX - rect.left) / rect.width - 0.5;
@@ -1174,9 +1064,10 @@
       elements.turnBox3D.style.transform = 'rotateX(0deg) rotateY(0deg)';
     });
 
+    // Init
+    elements.deviceIdBadge.textContent = `Dev: ${DEVICE_UUID.slice(0, 8)}...`;
     loadInitialState();
-    elements.deviceIdBadge.textContent = `Dev: ${DEVICE_UUID.slice(0, 8)}…`;
-    renderRepModeUI();
+    renderTurnStack();
   </script>
 </body>
 </html>
