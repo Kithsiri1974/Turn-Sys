@@ -371,7 +371,7 @@
             <span>Rep Turn &amp; Device Controls</span>
           </h2>
           <p id="repStatusHint" class="text-xs text-slate-400 mt-0.5">
-            Rep Control is OFF: enter Rep code ("code") to turn ON and reset device lock or manage turns.
+            Rep Control is OFF: unit Turn No stays locked forever until Rep resets device settings.
           </p>
         </div>
         <span id="selectedIndicator" class="text-xs font-mono px-2.5 py-1 rounded-xl bg-slate-800 text-slate-300 border border-slate-700">
@@ -385,7 +385,7 @@
           id="repCodeInput"
           type="password"
           autocomplete="off"
-          placeholder='Enter Rep code ("code") to turn ON'
+          placeholder="Rep passcode"
           class="flex-1 rounded-xl bg-slate-950 border border-slate-700/90 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20 px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder-slate-500 outline-none transition"
         />
         <button
@@ -678,9 +678,9 @@
         localStorage.setItem(REP_MODE_KEY, String(state.repModeActive));
       } catch (_) {}
       updateRepControlsUI();
+      updateDriverLoginFieldLock();
     }
 
-    // Permanent lock lookup: stays bound forever until Rep presses "Reset Device Settings"
     function getBoundTurnForDevice(deviceUuid = DEVICE_UUID) {
       const entries = Object.entries(state.devicesMap || {})
         .filter(([, rec]) => rec && rec.deviceUuid === deviceUuid)
@@ -746,6 +746,26 @@
       );
     }
 
+    function refreshInlineDuplicateState() {
+      const val = elements.driverInput.value.trim();
+      const dup = val ? findDuplicateInQueue(val) : null;
+      elements.duplicateWarningText.classList.toggle('hidden', !dup);
+    }
+
+    function updateDriverLoginFieldLock() {
+      const permanentLock = getBoundTurnForDevice(DEVICE_UUID);
+      const isLockedForDriver = Boolean(permanentLock) && !state.repModeActive;
+
+      elements.driverInput.readOnly = isLockedForDriver;
+      elements.driverInput.classList.toggle('opacity-80', isLockedForDriver);
+      elements.driverInput.classList.toggle('cursor-not-allowed', isLockedForDriver);
+
+      if (permanentLock && !elements.driverInput.value.trim()) {
+        elements.driverInput.value = permanentLock.driverName;
+      }
+      refreshInlineDuplicateState();
+    }
+
     function renderLockedTurnsDisplay() {
       const allLocks = Object.values(state.devicesMap || {}).filter((rec) => rec && rec.deviceUuid);
       const permanentLock = getBoundTurnForDevice();
@@ -759,6 +779,7 @@
         elements.deviceLockStatusBadge.textContent = '1st Turn Open';
         elements.deviceLockStatusBadge.className =
           'text-[11px] font-semibold uppercase tracking-wide px-2.5 py-1 rounded-xl bg-slate-800 text-slate-300 border border-slate-700';
+        updateDriverLoginFieldLock();
         return;
       }
 
@@ -775,11 +796,7 @@
         </span>
       `;
 
-      // Pre-fill the unit's locked Turn No / Driver ID if input is currently blank
-      if (!elements.driverInput.value.trim()) {
-        elements.driverInput.value = permanentLock.driverName;
-        refreshInlineDuplicateState();
-      }
+      updateDriverLoginFieldLock();
     }
 
     function updateRepControlsUI() {
@@ -807,19 +824,20 @@
         ? `Selected: #${selectedItem.turnNumber} (${selectedItem.driverName})`
         : 'Selected: None';
 
-      // Only Rep Control can reset permanent device lock, delete a turn, or clear the stack
       elements.removeSelectedBtn.disabled = !(repOn && selectedItem);
       elements.resetStackBtn.disabled = !(repOn && state.queue.length > 0);
       elements.completeNextTurnBtn.disabled = !(repOn && state.queue.length > 0);
       elements.resetDeviceBtn.disabled = !repOn;
 
       elements.repStatusHint.textContent = repOn
-        ? 'Rep Control is ON: press "Reset Device Settings" to unlock this unit\'s permanent Turn No / Driver ID.'
-        : 'Rep Control is OFF: unit Turn No stays locked forever until Rep enters code ("code") and resets device settings.';
+        ? 'Rep Control is ON: press "Reset Device Settings" to unlock this unit\'s Turn No / Driver ID login.'
+        : 'Rep Control is OFF: unit Turn No stays locked forever until Rep resets device settings.';
 
       if (!repOn) {
         elements.confirmResetBar.classList.add('hidden');
       }
+
+      updateDriverLoginFieldLock();
     }
 
     function renderTurnStack() {
@@ -877,13 +895,6 @@
       updateRepControlsUI();
     }
 
-    function refreshInlineDuplicateState() {
-      const val = elements.driverInput.value.trim();
-      const dup = val ? findDuplicateInQueue(val) : null;
-      elements.duplicateWarningText.classList.toggle('hidden', !dup);
-    }
-
-    // Removes turn from active stack ONLY — keeps permanent device lock intact until Rep presses Reset Device Settings
     function removeSelectedTurn() {
       if (!state.repModeActive) {
         showFeedback('error', 'Rep Control Required', 'An allocated turn can only be deleted from the system by Rep Control.');
@@ -908,7 +919,6 @@
       );
     }
 
-    // Completes turn in active stack ONLY — keeps permanent device lock intact forever until Rep presses Reset Device Settings
     function completeNextTurn() {
       if (!state.repModeActive || !state.queue.length) return;
       const completed = state.queue.shift();
@@ -921,14 +931,13 @@
       showFeedback(
         'success',
         'Turn Completed',
-        `Completed #${completed.turnNumber} (${completed.driverName}). Unit remains permanently locked to ${completed.driverName} until Rep resets device settings.`
+        `Completed #${completed.turnNumber} (${completed.driverName}). Unit remains permanently locked until Rep resets device settings.`
       );
     }
 
-    // ONLY place that unlocks a unit's permanent Turn No / Driver ID
     async function resetDeviceSettings() {
       if (!state.repModeActive) {
-        showFeedback('error', 'Rep Control Required', 'Turn Rep Control ON with the code before pressing Reset Device Settings.');
+        showFeedback('error', 'Rep Control Required', 'Turn Rep Control ON before pressing Reset Device Settings.');
         return;
       }
 
@@ -946,7 +955,6 @@
         keysToRemove.add(ownBound.key);
       }
 
-      // Remove every lock record tied to this device UUID or matching the selected/typed Turn ID
       Object.entries(state.devicesMap || {}).forEach(([k, rec]) => {
         if (!rec) return;
         const matchesThisDevice = rec.deviceUuid === DEVICE_UUID;
@@ -957,7 +965,8 @@
         }
       });
 
-      let detachedLabel = '';
+      let unlockedLabel = ownBound ? ownBound.driverName : typedId;
+
       state.queue = state.queue.map((item) => {
         const matchesDevice = item.deviceUuid === DEVICE_UUID;
         const matchesSelected = selectedItem && item.id === selectedItem.id;
@@ -967,7 +976,7 @@
         );
 
         if (matchesDevice || matchesSelected || matchesTyped) {
-          detachedLabel = `${item.driverName}`;
+          unlockedLabel = item.driverName;
           return { ...item, deviceUuid: '' };
         }
         return item;
@@ -983,22 +992,23 @@
       state.localPermanentLock = null;
       saveLocalPermanentLock(null);
       elements.driverInput.value = '';
+      elements.driverInput.readOnly = false;
+      elements.duplicateWarningText.classList.add('hidden');
+      elements.driverInput.focus();
 
       saveQueueToStorage();
       await syncQueueToCloud(state.queue, state.nextTurnCounter);
-      refreshInlineDuplicateState();
       renderTurnStack();
       renderLockedTurnsDisplay();
+      updateDriverLoginFieldLock();
 
-      const unlockedSummary = detachedLabel || Array.from(keysToRemove).filter(Boolean).join(', ') || 'this device';
       showFeedback(
         'success',
-        'Device Settings Reset',
-        `Permanent lock cleared for (${unlockedSummary}). This unit can now lock a new Turn No / Driver ID.`
+        'Driver / Turn Login Reset',
+        `Cleared device lock${unlockedLabel ? ` for "${unlockedLabel}"` : ''} and reset the Turn Number or Driver ID field.`
       );
     }
 
-    // Clears active queue ONLY — permanent unit locks remain untouched until Rep presses Reset Device Settings
     function clearAllTurns() {
       if (!state.repModeActive) {
         showFeedback('error', 'Rep Control Required', 'Only Rep Control can clear the turn stack.');
@@ -1043,7 +1053,6 @@
         return;
       }
 
-      // Enforce permanent unit lock: once locked, ONLY that Turn No / Driver ID may ever be used on this unit until Rep resets device settings
       const permanentLock = getBoundTurnForDevice(DEVICE_UUID);
       if (permanentLock && !isSameAsLockedTurn(driverName, permanentLock)) {
         showFeedback(
@@ -1054,14 +1063,12 @@
         return;
       }
 
-      // Prevent duplicate entry of the same turn while it is already in the active stack
       if (findDuplicateInQueue(driverName)) {
         elements.duplicateWarningText.classList.remove('hidden');
         showFeedback('error', 'Duplicate Turn Number', `"${driverName}" is already in the active turn stack.`);
         return;
       }
 
-      // Also check if another device already owns this Turn No / Driver ID permanently
       const normKey = normalizeTurnKey(driverName);
       const existingOwner = normKey && state.devicesMap ? state.devicesMap[normKey] : null;
       if (existingOwner && existingOwner.deviceUuid && existingOwner.deviceUuid !== DEVICE_UUID) {
@@ -1119,7 +1126,6 @@
         saveQueueToStorage();
         await syncQueueToCloud(state.queue, state.nextTurnCounter);
 
-        // Save permanent device lock if not already saved
         const lockKey = normalizeTurnKey(canonicalDriverName);
         if (lockKey && !permanentLock) {
           const lockRecord = {
@@ -1178,7 +1184,6 @@
 
     devicesRef.on('value', (snapshot) => {
       state.devicesMap = snapshot.val() || {};
-      // If Rep cleared this device's lock from Firebase on another screen, clear local permanent lock too
       const hasCloudLockForThisDevice = Object.values(state.devicesMap).some(
         (rec) => rec && rec.deviceUuid === DEVICE_UUID
       );
@@ -1190,7 +1195,6 @@
       renderTurnStack();
     });
 
-    // Rep code form submit ("code" -> Rep ON; if already ON -> Rep OFF)
     elements.repAuthForm.addEventListener('submit', (e) => {
       e.preventDefault();
       if (state.repModeActive) {
@@ -1205,7 +1209,7 @@
         setRepMode(true);
         showFeedback('success', 'Rep Control ON', 'Rep Control unlocked. Press "Reset Device Settings" to unlock the unit\'s permanent Turn No.');
       } else {
-        showFeedback('error', 'Invalid Rep Code', 'Enter the valid Rep code ("code") to turn Rep Control ON.');
+        showFeedback('error', 'Invalid Rep Passcode', 'The entered passcode is incorrect.');
         elements.repCodeInput.focus();
       }
     });
@@ -1217,7 +1221,6 @@
       } else {
         elements.repCodeInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
         elements.repCodeInput.focus();
-        showFeedback('info', 'Enter Rep Code', 'Input the Rep code ("code") in Rep Turn & Device Controls to turn Rep ON.');
       }
     });
 
