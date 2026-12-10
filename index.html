@@ -830,7 +830,7 @@
       elements.resetDeviceBtn.disabled = !repOn;
 
       elements.repStatusHint.textContent = repOn
-        ? 'Rep Control is ON: press "Reset Device Settings" to unlock this unit\'s Turn No / Driver ID login.'
+        ? 'Rep Control is ON: press "Reset Device Settings" to unlock the Turn No / Driver ID in Driver / Turn Login.'
         : 'Rep Control is OFF: unit Turn No stays locked forever until Rep resets device settings.';
 
       if (!repOn) {
@@ -944,39 +944,61 @@
       const typedId = elements.driverInput.value.trim();
       const selectedItem = state.queue.find((i) => i.id === state.selectedId);
       const ownBound = getBoundTurnForDevice(DEVICE_UUID);
-      const keysToRemove = new Set();
 
-      if (typedId) keysToRemove.add(normalizeTurnKey(typedId));
-      if (selectedItem) {
-        keysToRemove.add(normalizeTurnKey(selectedItem.driverName));
-        keysToRemove.add(normalizeTurnKey(selectedItem.turnNumber));
+      // Prioritize the Turn No or Driver ID entered in Driver / Turn Login
+      const targetLabel =
+        typedId ||
+        (selectedItem ? selectedItem.driverName : '') ||
+        (ownBound ? ownBound.driverName : '');
+
+      const targetKeys = new Set();
+      if (typedId) {
+        const normTyped = normalizeTurnKey(typedId);
+        targetKeys.add(normTyped);
+        targetKeys.add(normTyped.replace(/^TURN[-_]?/, ''));
+        targetKeys.add(`TURN-${normTyped.replace(/^TURN[-_]?/, '')}`);
       }
-      if (ownBound && ownBound.key) {
-        keysToRemove.add(ownBound.key);
+      if (!typedId && selectedItem) {
+        targetKeys.add(normalizeTurnKey(selectedItem.driverName));
+        targetKeys.add(normalizeTurnKey(selectedItem.turnNumber));
       }
+      if (!typedId && !selectedItem && ownBound && ownBound.key) {
+        targetKeys.add(ownBound.key);
+      }
+
+      const keysToRemove = new Set(targetKeys);
+      const unlockedDeviceUuids = new Set();
 
       Object.entries(state.devicesMap || {}).forEach(([k, rec]) => {
         if (!rec) return;
-        const matchesThisDevice = rec.deviceUuid === DEVICE_UUID;
-        const matchesSelectedDevice = selectedItem && selectedItem.deviceUuid && rec.deviceUuid === selectedItem.deviceUuid;
-        const matchesTyped = typedId && normalizeTurnKey(rec.turnId || k) === normalizeTurnKey(typedId);
-        if (matchesThisDevice || matchesSelectedDevice || matchesTyped) {
+        const recKey = normalizeTurnKey(k);
+        const recTurnKey = normalizeTurnKey(rec.turnId || '');
+        const matchesTarget =
+          targetKeys.has(recKey) ||
+          (recTurnKey && targetKeys.has(recTurnKey)) ||
+          (!typedId && !selectedItem && rec.deviceUuid === DEVICE_UUID);
+
+        if (matchesTarget) {
           keysToRemove.add(k);
+          if (rec.deviceUuid) unlockedDeviceUuids.add(rec.deviceUuid);
         }
       });
 
-      let unlockedLabel = ownBound ? ownBound.driverName : typedId;
+      if (!typedId && !selectedItem && ownBound && ownBound.deviceUuid) {
+        unlockedDeviceUuids.add(ownBound.deviceUuid);
+      }
 
       state.queue = state.queue.map((item) => {
-        const matchesDevice = item.deviceUuid === DEVICE_UUID;
-        const matchesSelected = selectedItem && item.id === selectedItem.id;
-        const matchesTyped = typedId && (
-          normalizeTurnKey(item.driverName) === normalizeTurnKey(typedId) ||
-          normalizeTurnKey(item.turnNumber) === normalizeTurnKey(typedId)
-        );
+        const itemDriverKey = normalizeTurnKey(item.driverName);
+        const itemTurnKey = normalizeTurnKey(item.turnNumber);
+        const matchesTurn =
+          targetKeys.has(itemDriverKey) ||
+          targetKeys.has(itemTurnKey) ||
+          targetKeys.has(`TURN-${itemTurnKey}`);
+        const matchesUnlockedDevice =
+          item.deviceUuid && unlockedDeviceUuids.has(item.deviceUuid);
 
-        if (matchesDevice || matchesSelected || matchesTyped) {
-          unlockedLabel = item.driverName;
+        if (matchesTurn || matchesUnlockedDevice) {
           return { ...item, deviceUuid: '' };
         }
         return item;
@@ -989,8 +1011,18 @@
         }
       }
 
-      state.localPermanentLock = null;
-      saveLocalPermanentLock(null);
+      const localMatches =
+        state.localPermanentLock &&
+        (targetKeys.has(normalizeTurnKey(state.localPermanentLock.driverName)) ||
+          targetKeys.has(normalizeTurnKey(state.localPermanentLock.turnId)) ||
+          unlockedDeviceUuids.has(state.localPermanentLock.deviceUuid) ||
+          (!typedId && !selectedItem));
+
+      if (localMatches) {
+        state.localPermanentLock = null;
+        saveLocalPermanentLock(null);
+      }
+
       elements.driverInput.value = '';
       elements.driverInput.readOnly = false;
       elements.duplicateWarningText.classList.add('hidden');
@@ -1004,8 +1036,10 @@
 
       showFeedback(
         'success',
-        'Driver / Turn Login Reset',
-        `Cleared device lock${unlockedLabel ? ` for "${unlockedLabel}"` : ''} and reset the Turn Number or Driver ID field.`
+        'Device Turn / Driver ID Reset',
+        targetLabel
+          ? `Reset Turn No / Driver ID "${targetLabel}" and cleared its device lock in Driver / Turn Login.`
+          : 'Reset device Turn No / Driver ID lock in Driver / Turn Login.'
       );
     }
 
@@ -1207,7 +1241,7 @@
       if (entered === REP_SECRET_CODE) {
         elements.repCodeInput.value = '';
         setRepMode(true);
-        showFeedback('success', 'Rep Control ON', 'Rep Control unlocked. Press "Reset Device Settings" to unlock the unit\'s permanent Turn No.');
+        showFeedback('success', 'Rep Control ON', 'Rep Control unlocked. Press "Reset Device Settings" to unlock the Turn No / Driver ID.');
       } else {
         showFeedback('error', 'Invalid Rep Passcode', 'The entered passcode is incorrect.');
         elements.repCodeInput.focus();
