@@ -183,7 +183,7 @@
             Driver / Turn Login
           </h2>
           <p class="text-xs text-slate-400">
-            1st entry binds to this device; only Rep Control can delete an allocated turn.
+            1st entry binds to this device; only Rep Control can delete or unlock it.
           </p>
         </div>
         <span id="deviceLockStatusBadge" class="text-[11px] font-semibold uppercase tracking-wide px-2.5 py-1 rounded-xl bg-slate-800 text-slate-300 border border-slate-700">
@@ -371,13 +371,31 @@
             <span>Rep Turn &amp; Device Controls</span>
           </h2>
           <p id="repStatusHint" class="text-xs text-slate-400 mt-0.5">
-            Turn Rep ON to delete a turn, reset device locks, or clear the stack.
+            Rep Control is OFF: enter Rep code to turn ON and unlock or delete turns.
           </p>
         </div>
         <span id="selectedIndicator" class="text-xs font-mono px-2.5 py-1 rounded-xl bg-slate-800 text-slate-300 border border-slate-700">
           Selected: None
         </span>
       </div>
+
+      <!-- Rep Code Activation Bar -->
+      <form id="repAuthForm" class="mb-3.5 flex items-center gap-2" novalidate>
+        <input
+          id="repCodeInput"
+          type="password"
+          autocomplete="off"
+          placeholder='Enter Rep code ("code") to turn ON'
+          class="flex-1 rounded-xl bg-slate-950 border border-slate-700/90 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20 px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder-slate-500 outline-none transition"
+        />
+        <button
+          id="repUnlockSubmitBtn"
+          type="submit"
+          class="rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs sm:text-sm px-4 py-2.5 transition active:scale-95 cursor-pointer shrink-0"
+        >
+          Turn Rep ON
+        </button>
+      </form>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         <button
@@ -393,7 +411,7 @@
           type="button"
           class="rounded-2xl bg-sky-500/20 hover:bg-sky-500/30 disabled:bg-slate-800/70 disabled:text-slate-500 text-sky-200 font-bold text-xs sm:text-sm py-3 px-3.5 border border-sky-400/40 disabled:border-slate-700 transition active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
         >
-          <span>Reset Device Lock</span>
+          <span>Reset Device Settings</span>
         </button>
 
         <button
@@ -453,6 +471,7 @@
     const STORAGE_KEY = 'katunayake_turn_queue_v1';
     const REP_MODE_KEY = 'katunayake_rep_mode_v1';
     const DEVICE_UUID_KEY = 'katunayake_device_uuid_v1';
+    const REP_SECRET_CODE = 'code';
 
     const firebaseConfig = {
       apiKey: 'AIzaSyCWiz9QgkKMzvoxUuOHGE6xOzRh4rs8ffU',
@@ -485,7 +504,7 @@
       }
     }
 
-    const DEVICE_UUID = getOrCreateDeviceUuid();
+    let DEVICE_UUID = getOrCreateDeviceUuid();
 
     function normalizeTurnKey(rawId) {
       return String(rawId || '')
@@ -521,6 +540,9 @@
       repModeToggle: document.getElementById('repModeToggle'),
       repModeLabel: document.getElementById('repModeLabel'),
       repStatusHint: document.getElementById('repStatusHint'),
+      repAuthForm: document.getElementById('repAuthForm'),
+      repCodeInput: document.getElementById('repCodeInput'),
+      repUnlockSubmitBtn: document.getElementById('repUnlockSubmitBtn'),
       selectedIndicator: document.getElementById('selectedIndicator'),
       gpsStatusDot: document.getElementById('gpsStatusDot'),
       gpsStatusText: document.getElementById('gpsStatusText'),
@@ -626,6 +648,14 @@
       elements.feedbackMessage.textContent = message;
     }
 
+    function setRepMode(enabled) {
+      state.repModeActive = Boolean(enabled);
+      try {
+        localStorage.setItem(REP_MODE_KEY, String(state.repModeActive));
+      } catch (_) {}
+      updateRepControlsUI();
+    }
+
     function getBoundTurnForDevice(deviceUuid = DEVICE_UUID) {
       const entries = Object.entries(state.devicesMap || {})
         .filter(([, rec]) => rec && rec.deviceUuid === deviceUuid)
@@ -702,20 +732,32 @@
         ? 'shrink-0 rounded-2xl px-3.5 py-2 text-xs font-bold border transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer bg-amber-500/20 text-amber-300 border-amber-400/60'
         : 'shrink-0 rounded-2xl px-3.5 py-2 text-xs font-bold border transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer bg-slate-800/90 text-slate-200 border-slate-700 hover:border-amber-400/50 hover:text-amber-300';
 
+      if (repOn) {
+        elements.repCodeInput.classList.add('hidden');
+        elements.repUnlockSubmitBtn.textContent = 'Turn Rep OFF';
+        elements.repUnlockSubmitBtn.className =
+          'rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-400/40 font-bold text-xs sm:text-sm px-4 py-2.5 transition active:scale-95 cursor-pointer shrink-0';
+      } else {
+        elements.repCodeInput.classList.remove('hidden');
+        elements.repUnlockSubmitBtn.textContent = 'Turn Rep ON';
+        elements.repUnlockSubmitBtn.className =
+          'rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs sm:text-sm px-4 py-2.5 transition active:scale-95 cursor-pointer shrink-0';
+      }
+
       const selectedItem = state.queue.find((item) => item.id === state.selectedId) || null;
       elements.selectedIndicator.textContent = selectedItem
         ? `Selected: #${selectedItem.turnNumber} (${selectedItem.driverName})`
         : 'Selected: None';
 
-      // Only Rep Control may delete a turn or clear the stack
+      // Only Rep Control can unlock device settings, delete a turn, or clear the stack
       elements.removeSelectedBtn.disabled = !(repOn && selectedItem);
       elements.resetStackBtn.disabled = !(repOn && state.queue.length > 0);
       elements.completeNextTurnBtn.disabled = !(repOn && state.queue.length > 0);
       elements.resetDeviceBtn.disabled = !repOn;
 
       elements.repStatusHint.textContent = repOn
-        ? 'Rep Control active: you can remove selected turns, complete next turn, or reset device locks.'
-        : 'Rep Control is OFF: allocated turns cannot be deleted from the system without Rep Control.';
+        ? 'Rep Control is ON: press "Reset Device Settings" to unlock device Turn No / Driver ID.'
+        : 'Rep Control is OFF: enter Rep code ("code") to turn ON and manage device locks or turns.';
 
       if (!repOn) {
         elements.confirmResetBar.classList.add('hidden');
@@ -819,26 +861,69 @@
       showFeedback('success', 'Turn Completed', `Completed #${completed.turnNumber} (${completed.driverName}).`);
     }
 
-    function resetDeviceLock() {
+    async function resetDeviceSettings() {
       if (!state.repModeActive) {
-        showFeedback('error', 'Rep Control Required', 'Only Rep Control can reset a device lock.');
+        showFeedback('error', 'Rep Control Required', 'Turn Rep Control ON with the code before pressing Reset Device Settings.');
         return;
       }
+
       const typedId = elements.driverInput.value.trim();
       const selectedItem = state.queue.find((i) => i.id === state.selectedId);
-      const targetKey = normalizeTurnKey(typedId || (selectedItem && selectedItem.driverName) || '');
+      const keysToRemove = new Set();
 
-      if (targetKey && state.devicesMap[targetKey]) {
-        devicesRef.child(targetKey).remove().catch(() => {});
-        showFeedback('info', 'Device Lock Reset', `Cleared lock for ${targetKey}.`);
-        return;
+      if (typedId) keysToRemove.add(normalizeTurnKey(typedId));
+      if (selectedItem) {
+        keysToRemove.add(normalizeTurnKey(selectedItem.driverName));
+        keysToRemove.add(normalizeTurnKey(selectedItem.turnNumber));
       }
+
+      // Also unlock every binding tied to this device UUID
+      Object.entries(state.devicesMap || {}).forEach(([k, rec]) => {
+        if (rec && rec.deviceUuid === DEVICE_UUID) {
+          keysToRemove.add(k);
+        }
+      });
 
       const ownBound = getBoundTurnForDevice(DEVICE_UUID);
-      if (ownBound && ownBound.key && state.devicesMap[ownBound.key]) {
-        devicesRef.child(ownBound.key).remove().catch(() => {});
-        showFeedback('info', 'Device Lock Reset', `Cleared lock for ${ownBound.driverName}.`);
+      if (ownBound && ownBound.key) {
+        keysToRemove.add(ownBound.key);
       }
+
+      // Detach deviceUuid from any matching queue item so the device is no longer locked to that turn
+      let detachedLabel = '';
+      state.queue = state.queue.map((item) => {
+        const matchesDevice = item.deviceUuid === DEVICE_UUID;
+        const matchesSelected = selectedItem && item.id === selectedItem.id;
+        const matchesTyped = typedId && (
+          normalizeTurnKey(item.driverName) === normalizeTurnKey(typedId) ||
+          normalizeTurnKey(item.turnNumber) === normalizeTurnKey(typedId)
+        );
+
+        if (matchesDevice || matchesSelected || matchesTyped) {
+          detachedLabel = `#${item.turnNumber} (${item.driverName})`;
+          return { ...item, deviceUuid: '' };
+        }
+        return item;
+      });
+
+      for (const k of keysToRemove) {
+        if (k) {
+          delete state.devicesMap[k];
+          await devicesRef.child(k).remove().catch(() => {});
+        }
+      }
+
+      saveQueueToStorage();
+      await syncQueueToCloud(state.queue, state.nextTurnCounter);
+      renderTurnStack();
+      renderLockedTurnsDisplay();
+
+      const unlockedSummary = detachedLabel || Array.from(keysToRemove).filter(Boolean).join(', ') || 'this device';
+      showFeedback(
+        'success',
+        'Device Settings Reset',
+        `Unlocked Turn No / Driver ID (${unlockedSummary}). This device can now allocate a new turn.`
+      );
     }
 
     function clearAllTurns() {
@@ -887,16 +972,13 @@
       }
 
       const boundTurn = getBoundTurnForDevice(DEVICE_UUID);
-      if (boundTurn && boundTurn.turnNumber) {
-        const stillInQueue = state.queue.some((item) => String(item.turnNumber) === String(boundTurn.turnNumber));
-        if (stillInQueue) {
-          showFeedback(
-            'error',
-            'Turn Already Allocated to This Device',
-            `This device already holds Turn #${boundTurn.turnNumber} (${boundTurn.driverName}). Only Rep Control can delete or release it.`
-          );
-          return;
-        }
+      if (boundTurn) {
+        showFeedback(
+          'error',
+          'Device Locked to Existing Turn',
+          `This device is locked to ${boundTurn.turnNumber ? '#' + boundTurn.turnNumber + ' (' + boundTurn.driverName + ')' : boundTurn.driverName}. Turn Rep ON and press "Reset Device Settings" to unlock.`
+        );
+        return;
       }
 
       if (findDuplicateInQueue(driverName)) {
@@ -966,7 +1048,7 @@
         showFeedback(
           'success',
           `Turn #${allocatedTurn} Allocated`,
-          `${driverName} is locked to this device at ${distKm.toFixed(2)} km from BIA. Only Rep Control can delete it.`
+          `${driverName} is locked to this device at ${distKm.toFixed(2)} km from BIA. Only Rep Control can delete or unlock it.`
         );
       } catch (err) {
         showFeedback('error', 'Location Check Failed', err.message || 'Could not verify location.');
@@ -1000,11 +1082,36 @@
       renderTurnStack();
     });
 
-    // Event bindings
+    // Rep code form submit ("code" -> Rep ON; if already ON -> Rep OFF)
+    elements.repAuthForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (state.repModeActive) {
+        setRepMode(false);
+        showFeedback('info', 'Rep Control OFF', 'Rep Control has been turned OFF.');
+        return;
+      }
+
+      const entered = elements.repCodeInput.value.trim();
+      if (entered === REP_SECRET_CODE) {
+        elements.repCodeInput.value = '';
+        setRepMode(true);
+        showFeedback('success', 'Rep Control ON', 'Rep Control unlocked. You can now press "Reset Device Settings" or manage turns.');
+      } else {
+        showFeedback('error', 'Invalid Rep Code', 'Enter the valid Rep code to turn Rep Control ON.');
+        elements.repCodeInput.focus();
+      }
+    });
+
+    // Top Rep pill toggle: turns OFF immediately if ON; focuses Rep code input if OFF
     elements.repModeToggle.addEventListener('click', () => {
-      state.repModeActive = !state.repModeActive;
-      try { localStorage.setItem(REP_MODE_KEY, String(state.repModeActive)); } catch (_) {}
-      updateRepControlsUI();
+      if (state.repModeActive) {
+        setRepMode(false);
+        showFeedback('info', 'Rep Control OFF', 'Rep Control has been turned OFF.');
+      } else {
+        elements.repCodeInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        elements.repCodeInput.focus();
+        showFeedback('info', 'Enter Rep Code', 'Input the Rep code ("code") in Rep Turn & Device Controls to turn Rep ON.');
+      }
     });
 
     elements.driverInput.addEventListener('input', refreshInlineDuplicateState);
@@ -1013,7 +1120,7 @@
 
     elements.removeSelectedBtn.addEventListener('click', removeSelectedTurn);
     elements.completeNextTurnBtn.addEventListener('click', completeNextTurn);
-    elements.resetDeviceBtn.addEventListener('click', resetDeviceLock);
+    elements.resetDeviceBtn.addEventListener('click', resetDeviceSettings);
     elements.resetStackBtn.addEventListener('click', () => {
       if (!state.repModeActive) {
         showFeedback('error', 'Rep Control Required', 'Only Rep Control can clear the turn stack.');
